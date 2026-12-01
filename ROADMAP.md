@@ -268,7 +268,7 @@ Every release should offer an installer *and* a standalone (portable) build for 
 - [ ] Web build (Phase 7): container image on GHCR, published from the same tag
 - [ ] Code signing (Windows SmartScreen warns on unsigned installers)
 - [ ] macOS signing and notarization, so macOS builds open without warnings
-- [ ] Auto-update (Tauri updater plugin + signed update manifests)
+- [x] Auto-update (Tauri updater plugin + signed update manifests): quiet check at startup, "Check for updates…" in the space menu, install and restart. Updates come from the latest *published* release (`docs/releasing.md`); Windows installers and the Linux AppImage update themselves.
 - [ ] Single version source (`tauri.conf.json`, `package.json` and `Cargo.toml` are bumped by hand today)
 
 ## Later / stretch

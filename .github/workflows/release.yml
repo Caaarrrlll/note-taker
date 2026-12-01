@@ -4,6 +4,10 @@
 #   1. Bump "version" in apps/desktop/tauri.conf.json (and package.json / the root Cargo.toml to match)
 #   2. Commit, then tag and push:   git tag v0.2.0 && git push origin v0.2.0
 #   3. Wait for this workflow, review the draft release on GitHub, and publish it.
+#      Installed apps see the update only once it is published (the updater reads
+#      releases/latest/download/latest.json, which skips drafts).
+#
+# Needs the repo secret TAURI_SIGNING_PRIVATE_KEY (the updater signing key).
 #
 # Outputs:
 #   Windows: .msi and NSIS setup .exe
@@ -63,10 +67,13 @@ jobs:
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signs the update files; the app only installs updates signed with this key.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           tagName: v__VERSION__
           releaseName: Note Taker v__VERSION__
-          releaseBody: Download the installer for your platform from the assets below.
+          releaseBody: Download the installer for your platform from the assets below. Installed apps from v0.2.0 on update themselves.
           releaseDraft: true
           prerelease: false
 

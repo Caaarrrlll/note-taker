@@ -718,3 +718,26 @@ button:disabled {
   margin: 0;
   font-size: 20px;
 }
+
+/* ----------------------------------------------------------------- update */
+
+.update-toast {
+  position: fixed;
+  z-index: 200;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 10px 12px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+}
+
+.update-error {
+  color: var(--danger);
+}

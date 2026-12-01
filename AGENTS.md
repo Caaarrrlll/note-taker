@@ -70,7 +70,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 The Tauri CLI is also an npm dev dependency (`npm run tauri ...`), pinned to the same minor version as the Rust `tauri` crate.
 
-**CI/CD:** `.github/workflows/ci.yml` runs on pushes to master and on PRs. `.github/workflows/release.yml` runs on `v*` tags: the tag must equal `version` in `tauri.conf.json`, and it builds Windows and Linux installers into a draft release.
+**CI/CD:** `.github/workflows/ci.yml` runs on pushes to master and on PRs. `.github/workflows/release.yml` runs on `v*` tags: the tag must equal `version` in `tauri.conf.json`, and it builds signed Windows and Linux installers plus `latest.json` for the updater into a draft release, and pushes the container image. Release steps: `docs/releasing.md`.
 
 Migrations run automatically on connect. There's no separate migrate step.
 
@@ -106,7 +106,9 @@ Every change must work on **SQLite, PostgreSQL and MySQL/MariaDB**.
 
 ## Gotchas
 
-- Keep the npm `@tauri-apps/api` minor version in line with the Rust `tauri` crate (both 2.11 now). The Tauri CLI warns about a mismatch.
+- Keep npm and Rust Tauri packages on the same minor version: `@tauri-apps/api` + `@tauri-apps/cli` with the `tauri` crate (2.12), and each `@tauri-apps/plugin-*` with its `tauri-plugin-*` crate. The Tauri CLI **refuses to build** on a mismatch. Adding a plugin crate can bump `tauri` in `Cargo.lock`; check it and pin back with `cargo update -p tauri --precise …` if needed.
+- Releases are signed for the auto-updater: the private key lives at `%USERPROFILE%\.tauri\note-taker-updater.key` (never in the repo); `cargo make bundle` uses it, and CI reads the `TAURI_SIGNING_PRIVATE_KEY` secret. See `docs/releasing.md`.
+- Release builds have no console. A main-thread panic shows a message box (`show_fatal_errors` in `apps/desktop/src/lib.rs`) instead of the window just vanishing.
 - Page edits autosave after 600 ms (titles after 400 ms). Anything with a debounced save must use `registerFlusher`/`trackSave` from `web/src/pendingSaves.ts` so it is flushed when the window closes.
 - In-memory SQLite (`sqlite::memory:`) is forced to a single connection, because each connection would otherwise get its own empty database.
 - The dev environment is Windows. The cargo-make scripts use PowerShell commands.
