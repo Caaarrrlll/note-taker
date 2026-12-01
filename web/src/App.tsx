@@ -5,23 +5,37 @@ import { storage } from "./hooks";
 import { AuthGate } from "./components/AuthGate";
 import { SpaceDialog } from "./components/SpaceDialog";
 import { SpaceView } from "./components/SpaceView";
+import { UpdateToast } from "./components/UpdateToast";
+import { useUpdater } from "./updater";
 
 const ACTIVE_SPACE_KEY = "activeSpaceId";
 
 type Dialog = { kind: "new" } | { kind: "settings"; space: Space } | null;
 
 export default function App() {
-  if (!IS_WEB) return <Spaces />;
+  if (!IS_WEB) return <DesktopApp />;
   return <AuthGate>{(user, signOut) => <Spaces key={user.id} account={{ user, signOut }} />}</AuthGate>;
 }
 
+function DesktopApp() {
+  const updater = useUpdater();
+  return (
+    <>
+      <Spaces onCheckForUpdates={() => void updater.checkNow(true)} />
+      <UpdateToast state={updater.state} onInstall={updater.install} onDismiss={updater.dismiss} />
+    </>
+  );
+}
+
 interface SpacesProps {
+  /** Desktop only: manual update check from the menu. */
+  onCheckForUpdates?: () => void;
   /** Web only: the signed-in account. */
   account?: { user: User; signOut: () => void };
 }
 
 /** Space list, switcher state and space dialogs; the active space renders below. */
-function Spaces({ account }: SpacesProps) {
+function Spaces({ account, onCheckForUpdates }: SpacesProps) {
   const [spaces, setSpaces] = useState<Space[] | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -105,6 +119,7 @@ function Spaces({ account }: SpacesProps) {
             : {
                 onNew: () => setDialog({ kind: "new" }),
                 onSettings: () => setDialog({ kind: "settings", space: active }),
+                onCheckForUpdates,
               }),
         }}
       />

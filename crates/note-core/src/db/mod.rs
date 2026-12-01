@@ -84,6 +84,17 @@ pub async fn connect(config: &DbConfig) -> Result<DatabaseConnection, DbErr> {
     }
 
     let conn = Database::connect(opts).await?;
-    Migrator::up(&conn, None).await?;
+    Migrator::up(&conn, None).await.map_err(explain_migration_error)?;
     Ok(conn)
+}
+
+/// SeaORM refuses to run when the database has migrations this build doesn't
+/// know: the notes were opened by a newer version of the app. Say so plainly.
+fn explain_migration_error(e: DbErr) -> DbErr {
+    if e.to_string().contains("has been applied but its file is missing") {
+        return DbErr::Custom(
+            "These notes were saved by a newer version of Note Taker. Update the app to open them.".into(),
+        );
+    }
+    e
 }

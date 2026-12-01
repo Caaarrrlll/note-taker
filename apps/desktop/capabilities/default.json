@@ -9,6 +9,8 @@
     "core:default",
     "shell:allow-open",
     "core:window:allow-destroy",
-    "dialog:default"
+    "dialog:default",
+    "updater:default",
+    "process:allow-restart"
   ]
 }

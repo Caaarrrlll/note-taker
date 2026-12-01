@@ -7,10 +7,41 @@ use note_core::db;
 use crate::spaces::Spaces;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Release builds have no console, so a crash would just make the window vanish.
+/// Show the reason in a message box when the main thread panics (that ends the
+/// app; panics in background command tasks don't).
+fn show_fatal_errors() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        default_hook(info);
+        if std::thread::current().name() != Some("main") {
+            return;
+        }
+        let reason = info
+            .payload()
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| info.payload().downcast_ref::<&str>().copied())
+            .unwrap_or("unknown error");
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("Note Taker")
+            .set_description(format!("Note Taker couldn't continue and has to close.
+
+{reason}"))
+            .set_buttons(rfd::MessageButtons::Ok)
+            .show();
+    }));
+}
+
 pub fn run() {
+    show_fatal_errors();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![
             commands::list_spaces,
             commands::create_space,

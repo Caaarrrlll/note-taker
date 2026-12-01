@@ -56,6 +56,8 @@ args = ["test", "--workspace"]
 
 [tasks.bundle]
 description = "Build installers for the current OS (Windows: .msi + .exe; Linux: .deb + AppImage; macOS: .dmg)"
+# Update files are signed; the private key lives outside the repo (see docs/releasing.md).
+env = { TAURI_SIGNING_PRIVATE_KEY = "${USERPROFILE}/.tauri/note-taker-updater.key", TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "" }
 # A script (run through a shell), not `command`: on Windows npm is npm.cmd,
 # which cargo-make can't start directly ("program not found").
 script = '''

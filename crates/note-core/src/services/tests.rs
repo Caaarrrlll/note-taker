@@ -441,6 +441,26 @@ async fn deleting_a_workspace_cascades_to_documents_and_blocks() {
     assert!(blocks::Entity::find_by_id(block_id).one(&db).await.unwrap().is_none());
 }
 
+#[tokio::test]
+async fn a_database_from_a_newer_version_gets_a_clear_error() {
+    use sea_orm::{ConnectionTrait, Statement};
+
+    let path = std::env::temp_dir().join(format!("note-core-newer-{}.db", Uuid::new_v4()));
+    let config = DbConfig { url: db::sqlite_url_for(&path), max_connections: None };
+    let conn = db::connect(&config).await.unwrap();
+    // Pretend a newer app version applied a migration this build doesn't have.
+    conn.execute(Statement::from_string(
+        sea_orm::DbBackend::Sqlite,
+        "INSERT INTO seaql_migrations (version, applied_at) VALUES ('m29990101_000001_from_the_future', 0)",
+    ))
+    .await
+    .unwrap();
+    conn.close().await.unwrap();
+
+    let err = db::connect(&config).await.expect_err("refuses to open").to_string();
+    assert!(err.contains("newer version of Note Taker"), "{err}");
+}
+
 #[test]
 fn mariadb_urls_use_the_mysql_driver() {
     assert_eq!(db::driver_url("mariadb://u:p@host:3306/notes"), "mysql://u:p@host:3306/notes");
