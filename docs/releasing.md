@@ -8,7 +8,13 @@ Installed apps only accept updates signed with the project's updater key.
 - **Public key:** the `plugins.updater.pubkey` value in `apps/desktop/tauri.conf.json`. It's committed.
 - **GitHub:** the release workflow reads the private key from the repo secret `TAURI_SIGNING_PRIVATE_KEY`. Set it once:
 
+  ```powershell
+  # PowerShell
+  Get-Content -Raw "$env:USERPROFILE\.tauri\note-taker-updater.key" | gh secret set TAURI_SIGNING_PRIVATE_KEY --repo Caaarrrlll/note-taker
+  ```
+
   ```sh
+  # Bash
   gh secret set TAURI_SIGNING_PRIVATE_KEY --repo Caaarrrlll/note-taker < "$USERPROFILE/.tauri/note-taker-updater.key"
   ```
 
