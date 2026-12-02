@@ -51,6 +51,8 @@ pub fn run() {
             commands::test_server_connection,
             commands::create_server_space,
             commands::update_server_space,
+            commands::move_space_to_server,
+            commands::move_space_to_file,
             commands::get_current_user,
             commands::list_workspaces,
             commands::create_workspace,

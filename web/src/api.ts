@@ -126,6 +126,11 @@ export const spacesApi = {
   /** A space stored on a PostgreSQL/MariaDB server; `createDatabase` creates the database if missing. */
   createServer: (name: string, color: string, settings: ServerSettings, password: string, createDatabase: boolean) =>
     invoke<Space>("create_server_space", { name, color, settings, password, createDatabase }),
+  /** Copy a file space into a database on a server, check it, switch; the file is kept. */
+  moveToServer: (id: string, settings: ServerSettings, password: string, createDatabase: boolean) =>
+    invoke<Space>("move_space_to_server", { id, settings, password, createDatabase }),
+  /** Copy a server space into a new local SQLite file, check it, switch; the server database is kept. */
+  moveToFile: (id: string, path: string) => invoke<Space>("move_space_to_file", { id, path }),
   /** New connection settings; `password: null` keeps the saved one. */
   updateServer: (id: string, settings: ServerSettings, password: string | null) =>
     invoke<Space>("update_server_space", { id, settings, password }),

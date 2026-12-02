@@ -4,6 +4,7 @@ resolver = "2"
 members = [
     "crates/note-core",
     "crates/note-server",
+    "crates/note-transfer",
     "apps/desktop",
 ]
 

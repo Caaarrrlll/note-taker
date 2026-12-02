@@ -461,6 +461,112 @@ async fn a_database_from_a_newer_version_gets_a_clear_error() {
     assert!(err.contains("newer version of Note Taker"), "{err}");
 }
 
+async fn memory_db() -> DatabaseConnection {
+    db::connect(&DbConfig { url: "sqlite::memory:".into(), max_connections: None })
+        .await
+        .expect("in-memory database")
+}
+
+/// A source with a local user, nested pages (A > B > C), a trashed page and blocks.
+async fn seed_for_transfer(db: &DatabaseConnection) -> Uuid {
+    let user = ensure_local_user(db).await.unwrap();
+    let ws = ensure_default_workspace(db, user.id).await.unwrap();
+    let a = create_document(db, user.id, ws.id, "A", None).await.unwrap();
+    let b = create_document(db, user.id, ws.id, "B", Some(a.id)).await.unwrap();
+    let c = create_document(db, user.id, ws.id, "C", Some(b.id)).await.unwrap();
+    let trashed = create_document(db, user.id, ws.id, "Old", None).await.unwrap();
+    archive_document(db, user.id, trashed.id).await.unwrap();
+    save_document_blocks(db, user.id, c.id, vec![
+        block(None, "heading", "Deep ✓ ünïcödé"),
+        block(None, "paragraph", "content"),
+    ])
+    .await
+    .unwrap();
+    ws.id
+}
+
+/// PostgreSQL and MariaDB keep microseconds; SQLite keeps nanoseconds.
+fn micros(t: chrono::DateTime<chrono::Utc>) -> chrono::DateTime<chrono::Utc> {
+    use chrono::Timelike;
+    t.with_nanosecond(t.nanosecond() / 1000 * 1000).unwrap()
+}
+
+/// Same rows with the same ids, parents, content and timestamps (to the microsecond).
+async fn assert_same_notes(a: &DatabaseConnection, b: &DatabaseConnection) {
+    let docs = |db: &DatabaseConnection| {
+        let db = db.clone();
+        async move {
+            let mut d = documents::Entity::find().all(&db).await.unwrap();
+            d.sort_by_key(|x| x.id);
+            d.into_iter()
+                .map(|x| documents::Model { created_at: micros(x.created_at), updated_at: micros(x.updated_at), ..x })
+                .collect::<Vec<_>>()
+        }
+    };
+    let blks = |db: &DatabaseConnection| {
+        let db = db.clone();
+        async move {
+            let mut v = blocks::Entity::find().all(&db).await.unwrap();
+            v.sort_by_key(|x| x.id);
+            v.into_iter()
+                .map(|x| blocks::Model { created_at: micros(x.created_at), updated_at: micros(x.updated_at), ..x })
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(docs(a).await, docs(b).await, "pages identical");
+    assert_eq!(blks(a).await, blks(b).await, "blocks identical");
+}
+
+#[tokio::test]
+async fn transfer_copies_everything_unchanged() {
+    let source = memory_db().await;
+    let ws_id = seed_for_transfer(&source).await;
+    let target = memory_db().await;
+
+    let copied = crate::transfer::copy_all(&source, &target).await.unwrap();
+    assert_eq!(copied, crate::transfer::count(&source).await.unwrap());
+    assert_eq!((copied.documents, copied.blocks), (4, 2));
+    assert_same_notes(&source, &target).await;
+
+    // The copy works with the normal services: same user, same tree, trash intact.
+    let user = ensure_local_user(&target).await.unwrap();
+    assert_eq!(list_documents(&target, user.id, ws_id).await.unwrap().len(), 3);
+    assert_eq!(list_archived_documents(&target, user.id, ws_id).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn transfer_refuses_a_target_with_notes() {
+    let source = memory_db().await;
+    seed_for_transfer(&source).await;
+    let target = memory_db().await;
+    seed_for_transfer(&target).await;
+    let before = crate::transfer::count(&target).await.unwrap();
+
+    assert!(matches!(crate::transfer::copy_all(&source, &target).await, Err(AppError::Invalid(_))));
+    assert_eq!(crate::transfer::count(&target).await.unwrap(), before, "target untouched");
+}
+
+/// SQLite to a real server (CI: PostgreSQL, MySQL, MariaDB) into a new database.
+#[tokio::test]
+async fn transfer_to_a_database_server() {
+    let Ok(base) = std::env::var("TEST_DATABASE_URL") else { return };
+    if base.starts_with("sqlite") {
+        return;
+    }
+    let mut url = url::Url::parse(&base).unwrap();
+    url.set_path(&format!("/nt-transfer-{}", Uuid::new_v4().simple()));
+    let url = url.to_string();
+    db::server::ensure_database(&url).await.unwrap();
+
+    let source = memory_db().await;
+    seed_for_transfer(&source).await;
+    let target = db::connect(&DbConfig { url: url.clone(), max_connections: Some(2) }).await.unwrap();
+    crate::transfer::copy_all(&source, &target).await.unwrap();
+    assert_same_notes(&source, &target).await;
+    target.close().await.unwrap();
+    db::server::drop_database(&url).await.unwrap();
+}
+
 #[test]
 fn server_urls_escape_credentials_and_validate_names() {
     use crate::db::server::{validate_database_name, Engine, ServerSettings};

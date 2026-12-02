@@ -123,6 +123,26 @@ A distinct name keeps the data **apart**, but doesn't keep it **private**. Anyon
 
 On a work server, someone else usually manages database users, so this may need their help. Where that isn't possible, `note-server` (remote spaces) is the better fit: there, only the server holds database credentials, and each person signs in with their own account.
 
+## Moving notes between storages
+
+`note_core::transfer::copy_all` copies a whole notes database to an **empty** one, in any direction between SQLite, PostgreSQL and MariaDB/MySQL:
+- It keeps every id, parent link and timestamp. Timestamps can lose precision below a microsecond on servers.
+- It writes everything in one transaction, then compares the row counts.
+- The source is only read. Web sessions aren't copied.
+
+Two ways to use it:
+- **In the desktop app:** Space settings → **Move to database server…** (for a local-file space) or **Move to a local file…** (for a server space). The space switches to the copy, and the original stays where it was.
+- **On the command line,** for example on a server:
+
+  ```sh
+  note-transfer --from notes.db --to postgres://USER:PASSWORD@HOST:5432/surname-firstname-notes-db --create-database
+  note-transfer --from mariadb://USER:PASSWORD@HOST:3306/old-notes --to backup.db --dry-run
+  ```
+
+  Put the URLs in `NOTE_TRANSFER_FROM` / `NOTE_TRANSFER_TO` instead of the arguments to keep passwords out of process listings.
+
+  The server container includes it: `docker exec -it note-taker /app/note-transfer --help`.
+
 ## Deleting
 
 | Deleted | Also removed |

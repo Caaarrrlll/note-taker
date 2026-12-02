@@ -41,10 +41,13 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  // File space: the "Move to database server" form is open.
+  const [movingToServer, setMovingToServer] = useState(false);
 
   const isServerSpace = Boolean(space?.server);
+  const showServerForm = storage === "server" || movingToServer;
   // Server storage needs a valid database name before testing or saving (the field explains why).
-  const serverBlocked = storage === "server" && databaseNameProblem(server.database) !== null;
+  const serverBlocked = showServerForm && databaseNameProblem(server.database) !== null;
   const passwordSaved = isServerSpace;
 
   useEffect(() => {
@@ -89,6 +92,26 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
       if (!space) return;
       const path = await saveFileDialog({ defaultPath: fileName, filters: DB_FILTERS });
       if (path) onSaved(await spacesApi.moveFile(space.id, path));
+    });
+
+  const moveToServer = () =>
+    run(async () => {
+      if (!space) return;
+      const moved = await spacesApi.moveToServer(space.id, server, password, createDatabase);
+      setMovingToServer(false);
+      setStorage("server");
+      setPassword("");
+      onSaved(moved);
+    });
+
+  const moveToFile = () =>
+    run(async () => {
+      if (!space) return;
+      const path = await saveFileDialog({ defaultPath: fileName, filters: DB_FILTERS });
+      if (!path) return;
+      const moved = await spacesApi.moveToFile(space.id, path);
+      setStorage("file");
+      onSaved(moved);
     });
 
   const testConnection = async () => {
@@ -197,6 +220,14 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
                     <button type="button" className="secondary-button" disabled={busy} onClick={moveFile}>
                       Move file…
                     </button>
+                    <button
+                      type="button"
+                      className={`secondary-button${movingToServer ? " selected" : ""}`}
+                      disabled={busy}
+                      onClick={() => setMovingToServer((v) => !v)}
+                    >
+                      Move to database server…
+                    </button>
                   </div>
                 ) : (
                   <div className="row">
@@ -230,11 +261,13 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
                     time: the file can get corrupted.
                   </p>
                 )}
-                {space && (
+                {space && !movingToServer && (
                   <p className="hint">Moving copies the file, checks the copy, then switches. The old file is kept.</p>
                 )}
               </>
-            ) : (
+            ) : null}
+
+            {showServerForm && (
               <>
                 <ServerFields
                   settings={server}
@@ -266,16 +299,37 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
                     {test.message}
                   </p>
                 )}
-                {!space && (
+                {(!space || movingToServer) && (
                   <label className="checkbox">
                     <input type="checkbox" checked={createDatabase} onChange={(e) => setCreateDatabase(e.target.checked)} />
                     Create the database if it doesn't exist
                   </label>
                 )}
-                {space && (
-                  <p className="hint">
-                    Changing these points the space at a different server or database. Notes are not copied.
-                  </p>
+                {movingToServer && (
+                  <>
+                    <p className="hint">
+                      Copies every page into that (empty) database, checks the copy, then switches this space to it.
+                      The local file is kept as it is.
+                    </p>
+                    <div className="row">
+                      <button type="button" className="primary-button" disabled={busy || serverBlocked} onClick={moveToServer}>
+                        {busy ? "Moving…" : "Copy notes to the server"}
+                      </button>
+                    </div>
+                  </>
+                )}
+                {isServerSpace && (
+                  <>
+                    <p className="hint">
+                      Changing these points the space at a different server or database; notes are not copied.
+                      To take the notes with you, use Move to a local file.
+                    </p>
+                    <div className="row">
+                      <button type="button" className="secondary-button" disabled={busy} onClick={moveToFile}>
+                        Move to a local file…
+                      </button>
+                    </div>
+                  </>
                 )}
               </>
             )}
