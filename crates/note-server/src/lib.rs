@@ -4,7 +4,8 @@
 //!   (same names, same camelCase JSON arguments, same responses), so the
 //!   frontend only swaps its transport.
 //! - `/api/auth/*` handles first-run setup, login and logout with an HttpOnly
-//!   session cookie.
+//!   session cookie, and device sign-in for desktop apps (`/api/auth/device`),
+//!   which returns a token sent as `Authorization: Bearer <token>`.
 //! - Everything else serves the built web app.
 //!
 //! CSRF: every `POST /api/...` must carry `X-Requested-With: note-taker`.
@@ -30,7 +31,7 @@ use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 use uuid::Uuid;
 
-use note_core::api::{BlockResponse, DocumentResponse, UserResponse, WorkspaceResponse};
+use note_core::api::{BlockResponse, DeviceResponse, DocumentResponse, UserResponse, WorkspaceResponse};
 use note_core::error::{AppError, AppResult};
 use note_core::services::block_service::{self, BlockInput};
 use note_core::services::{auth_service, document_service, session_service, workspace_service};
@@ -76,6 +77,8 @@ pub fn app(state: AppState) -> Router {
         .route("/auth/register", post(auth_register))
         .route("/auth/login", post(auth_login))
         .route("/auth/logout", post(auth_logout))
+        .route("/auth/device", post(auth_device))
+        .route("/auth/device/sign-out", post(auth_device_sign_out))
         .route("/{command}", post(rpc))
         .layer(middleware::from_fn(require_csrf_header))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
@@ -160,7 +163,23 @@ fn session_token(headers: &HeaderMap) -> Option<String> {
         .map(|(_, value)| value.to_string())
 }
 
+/// `Authorization: Bearer <device token>` (desktop apps in remote mode).
+fn bearer_token(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+}
+
+/// The signed-in user: a device token if one is sent, otherwise the browser's session cookie.
 async fn current_user(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {
+    if let Some(token) = bearer_token(headers) {
+        return session_service::user_for_device_token(&state.db, &token)
+            .await?
+            .ok_or(AppError::Unauthenticated);
+    }
     let token = session_token(headers).ok_or(AppError::Unauthenticated)?;
     session_service::user_for_token(&state.db, &token)
         .await?
@@ -242,33 +261,93 @@ struct Login {
     password: String,
 }
 
-async fn auth_login(State(state): State<AppState>, Json(login): Json<Login>) -> ApiResult<Response> {
-    let key = login.email.trim().to_lowercase();
+enum SignInError {
+    RateLimited,
+    Failed(AppError),
+}
+
+impl IntoResponse for SignInError {
+    fn into_response(self) -> Response {
+        match self {
+            SignInError::RateLimited => error_response(
+                StatusCode::TOO_MANY_REQUESTS,
+                "rateLimited",
+                "Too many failed sign-ins; try again in 15 minutes",
+            ),
+            SignInError::Failed(e) => ApiError(e).into_response(),
+        }
+    }
+}
+
+/// Check a password, with the per-email failed-login limit shared by browser
+/// and device sign-ins.
+async fn check_password(state: &AppState, email: &str, password: &str) -> Result<Uuid, SignInError> {
+    let key = email.trim().to_lowercase();
     {
         let mut failed = state.failed_logins.lock().unwrap_or_else(|e| e.into_inner());
         failed.retain(|_, (_, since)| since.elapsed() < LOGIN_WINDOW);
         if failed.get(&key).is_some_and(|(count, _)| *count >= MAX_FAILED_LOGINS) {
-            return Ok(error_response(
-                StatusCode::TOO_MANY_REQUESTS,
-                "rateLimited",
-                "Too many failed sign-ins; try again in 15 minutes",
-            ));
+            return Err(SignInError::RateLimited);
         }
     }
 
-    match auth_service::login(&state.db, &login.email, &login.password).await {
+    match auth_service::login(&state.db, email, password).await {
         Ok(user) => {
             state.failed_logins.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
-            workspace_service::ensure_default_workspace(&state.db, user.id).await?;
-            signed_in(&state, user.id).await
+            Ok(user.id)
         }
         Err(AppError::InvalidCredentials) => {
             let mut failed = state.failed_logins.lock().unwrap_or_else(|e| e.into_inner());
             failed.entry(key).or_insert((0, Instant::now())).0 += 1;
-            Err(AppError::InvalidCredentials.into())
+            Err(SignInError::Failed(AppError::InvalidCredentials))
         }
-        Err(e) => Err(e.into()),
+        Err(e) => Err(SignInError::Failed(e)),
     }
+}
+
+async fn auth_login(State(state): State<AppState>, Json(login): Json<Login>) -> ApiResult<Response> {
+    let user_id = match check_password(&state, &login.email, &login.password).await {
+        Ok(id) => id,
+        Err(e) => return Ok(e.into_response()),
+    };
+    workspace_service::ensure_default_workspace(&state.db, user_id).await?;
+    signed_in(&state, user_id).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeviceSignIn {
+    email: String,
+    password: String,
+    device_name: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeviceSignedIn {
+    /// Keep this secret (OS keychain); send it as `Authorization: Bearer <token>`.
+    token: String,
+    user: UserResponse,
+}
+
+/// A desktop app signing in (remote spaces): returns a device token instead of a cookie.
+async fn auth_device(State(state): State<AppState>, Json(sign_in): Json<DeviceSignIn>) -> ApiResult<Response> {
+    let user_id = match check_password(&state, &sign_in.email, &sign_in.password).await {
+        Ok(id) => id,
+        Err(e) => return Ok(e.into_response()),
+    };
+    workspace_service::ensure_default_workspace(&state.db, user_id).await?;
+    let token = session_service::create_device_token(&state.db, user_id, &sign_in.device_name).await?;
+    let user = UserResponse::from(auth_service::get_user(&state.db, user_id).await?);
+    Ok(Json(DeviceSignedIn { token, user }).into_response())
+}
+
+/// A desktop app signing itself out: revokes the device token it sends.
+async fn auth_device_sign_out(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<StatusCode> {
+    if let Some(token) = bearer_token(&headers) {
+        session_service::delete_device_token(&state.db, &token).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn auth_logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
@@ -422,6 +501,15 @@ async fn dispatch(db: &DatabaseConnection, user: Uuid, command: &str, a: Value) 
         "save_document_blocks" => {
             let SaveBlocksArgs { document_id, blocks } = args(a)?;
             block_service::save_document_blocks(db, user, document_id, blocks).await?;
+            Ok(Value::Null)
+        }
+
+        "list_devices" => {
+            to_json(map_all::<_, DeviceResponse>(session_service::list_devices(db, user).await?))
+        }
+        "revoke_device" => {
+            let IdArg { id } = args(a)?;
+            session_service::revoke_device(db, user, id).await?;
             Ok(Value::Null)
         }
 

@@ -41,6 +41,7 @@ Every one of these databases has the same tables, created and upgraded automatic
 erDiagram
     users ||--o{ workspaces : "owns"
     users ||--o{ sessions : "signs in with"
+    users ||--o{ device_tokens : "desktop apps"
     workspaces ||--o{ documents : "contains"
     documents ||--o{ documents : "parent of (nested pages)"
     documents ||--o{ blocks : "made of"
@@ -83,6 +84,15 @@ erDiagram
         timestamp updated_at
     }
 
+    device_tokens {
+        uuid id PK
+        varchar(64) token_hash UK "SHA-256 of the device token"
+        uuid user_id FK "users.id, cascade delete"
+        varchar(255) name "e.g. Note Taker on <computer>"
+        timestamp created_at
+        timestamp last_used_at
+    }
+
     sessions {
         varchar(64) token_hash PK "SHA-256 of the cookie token"
         uuid user_id FK "users.id, cascade delete"
@@ -109,6 +119,9 @@ SeaORM also keeps a `seaql_migrations` table with the migrations already applied
   - Each top-level block of a page is one row, ordered by `sort_order`.
   - Nested content, such as list children, stays inside that block's `content` JSON.
   - Saving a page compares the editor's blocks with these rows and writes only the changes.
+- **device_tokens**
+  - Only used by `note-server`: desktop apps in remote mode sign in once and send `Authorization: Bearer <token>`.
+  - Only the hash is stored. Each device can be removed on its own (web app → Devices).
 - **sessions**
   - Only used by `note-server` for browser sign-ins.
   - Only the hash of the token is stored, so a copied database can't be used to take over a session.

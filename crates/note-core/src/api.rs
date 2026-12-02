@@ -2,12 +2,12 @@
 //! send the frontend exactly the same JSON.
 
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::entities::{blocks, documents, users, workspaces};
+use crate::entities::{blocks, device_tokens, documents, users, workspaces};
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserResponse {
     pub id: Uuid,
@@ -22,7 +22,7 @@ impl From<users::Model> for UserResponse {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceResponse {
     pub id: Uuid,
@@ -35,7 +35,7 @@ impl From<workspaces::Model> for WorkspaceResponse {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentResponse {
     pub id: Uuid,
@@ -61,7 +61,7 @@ impl From<documents::Model> for DocumentResponse {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockResponse {
     pub id: Uuid,
@@ -72,5 +72,21 @@ pub struct BlockResponse {
 impl From<blocks::Model> for BlockResponse {
     fn from(m: blocks::Model) -> Self {
         Self { id: m.id, block_type: m.block_type, content: m.content }
+    }
+}
+
+/// A signed-in desktop app (the token itself is never sent back).
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceResponse {
+    pub id: Uuid,
+    pub name: String,
+    pub created_at: DateTime<Utc>,
+    pub last_used_at: DateTime<Utc>,
+}
+
+impl From<device_tokens::Model> for DeviceResponse {
+    fn from(m: device_tokens::Model) -> Self {
+        Self { id: m.id, name: m.name, created_at: m.created_at, last_used_at: m.last_used_at }
     }
 }

@@ -31,6 +31,7 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
 
   // A failed first load (e.g. the database server is unreachable) shows Retry.
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [signedOut, setSignedOut] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   // Initial load: the space's workspace and its pages.
@@ -39,7 +40,9 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
       setLoading(true);
       setLoadError(null);
       try {
-        const [ws] = await api.listWorkspaces();
+        // Web spaces are server workspaces (space id = workspace id); a desktop space has one workspace.
+        const all = await api.listWorkspaces();
+        const ws = all.find((w) => w.id === space.id) ?? all[0];
         if (!ws) throw new Error("No workspace found");
         const list = await api.listDocuments(ws.id);
         setWorkspace(ws);
@@ -48,6 +51,7 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
         setSelectedId(list.find((d) => d.id === last)?.id ?? list[0]?.id ?? null);
       } catch (e) {
         setLoadError(errorMessage(e));
+        setSignedOut(Boolean(e && typeof e === "object" && (e as { kind?: string }).kind === "unauthenticated"));
       } finally {
         setLoading(false);
       }
@@ -159,7 +163,11 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
               <p>
                 Couldn't open <strong>{space.name}</strong>.
               </p>
-              <p className="load-error">{loadError}</p>
+              <p className="load-error">
+                {signedOut && space.remote
+                  ? `This computer is signed out of ${space.remote.url} (the device was removed, or the sign-in expired). Open Space settings and sign in again.`
+                  : loadError}
+              </p>
               <button className="primary-button" onClick={() => setAttempt((n) => n + 1)}>
                 Retry
               </button>

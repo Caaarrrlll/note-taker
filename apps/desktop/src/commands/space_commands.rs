@@ -97,3 +97,35 @@ pub async fn move_space_to_server(
 pub async fn move_space_to_file(spaces: State<'_, Spaces>, id: String, path: String) -> AppResult<Space> {
     spaces.move_to_file(&id, PathBuf::from(path)).await
 }
+
+/// "Test connection" for a Note Taker server address.
+#[tauri::command]
+pub async fn test_remote_server(url: String) -> AppResult<()> {
+    crate::remote::check_server(&url).await
+}
+
+/// A space on a Note Taker server: signs this device in and links the server
+/// workspace named like the space (created if missing).
+#[tauri::command]
+pub async fn create_remote_space(
+    spaces: State<'_, Spaces>,
+    name: String,
+    color: String,
+    url: String,
+    email: String,
+    password: String,
+) -> AppResult<Space> {
+    spaces.create_remote(&name, &color, &url, &email, &password).await
+}
+
+/// Sign a remote space in again (new device token; the old one is revoked).
+#[tauri::command]
+pub async fn update_remote_space(
+    spaces: State<'_, Spaces>,
+    id: String,
+    url: String,
+    email: String,
+    password: String,
+) -> AppResult<Space> {
+    spaces.update_remote(&id, &url, &email, &password).await
+}

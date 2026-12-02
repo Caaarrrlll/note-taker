@@ -12,7 +12,7 @@ use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::entities::{blocks, documents};
@@ -22,7 +22,7 @@ use crate::services::document_service::get_owned_document;
 /// Rows per INSERT; keeps statements under SQLite's bound-parameter limit.
 const INSERT_CHUNK: usize = 500;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockInput {
     /// The editor's block ID. Reused as the row ID when it is a valid, unused UUID.

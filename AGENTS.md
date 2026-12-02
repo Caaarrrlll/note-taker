@@ -37,7 +37,8 @@ crates/note-server/      Web server (axum): POST /api/<command> mirrors the Taur
 crates/note-transfer/    CLI: note-transfer --from <URL|FILE> --to <URL|FILE> [--create-database] [--dry-run]
 apps/desktop/            Desktop app (Tauri shell), depends on note-core
   src/lib.rs             App entry: .env, DB connect, local-user sign-in, app.manage(...), commands
-  src/spaces.rs          Spaces: spaces.json + one lazily opened pool (and local user) per space; a space is a SQLite file or a PostgreSQL/MariaDB database (password in the OS keychain via `keyring`)
+  src/spaces.rs          Spaces: spaces.json + one lazily opened pool (and local user) per space; a space is a SQLite file, a PostgreSQL/MariaDB database (password in the OS keychain via `keyring`), or a remote workspace on a note-server (device token in the keychain)
+  src/remote.rs          Remote spaces: device sign-in, RemoteClient forwarding commands to note-server (`POST /api/<command>`, Bearer token)
   src/commands/          #[tauri::command] fns: State<Spaces> + space_id; space_commands.rs manages spaces
   tauri.conf.json        Tauri config (frontendDist = ../../web/dist)
   capabilities/          Tauri v2 permission sets
@@ -96,7 +97,7 @@ Every change must work on **SQLite, PostgreSQL and MySQL/MariaDB**.
 
 ## Conventions
 
-- **Adding a feature end to end:** migration (if the schema changes), then entity, then service fn (generic over `ConnectionTrait`, taking `user_id` and checking ownership), then command (`State<Spaces>` + `space_id: String`; `spaces.open(&space_id)` gives the space's `db` and `user_id`), then register it in `generate_handler!` in `lib.rs`, then a test in `services/tests.rs`, then the same command in `note-server`'s `dispatch` (same name and argument names), then a wrapper in `web/src/api.ts`. The frontend uses one wrapper for both targets.
+- **Adding a feature end to end:** migration (if the schema changes), then entity, then service fn (generic over `ConnectionTrait`, taking `user_id` and checking ownership), then command (`State<Spaces>` + `space_id: String`; `spaces.open(&space_id)` gives the space's `db` and `user_id`), then register it in `generate_handler!` in `lib.rs`, then a test in `services/tests.rs`, then the same command in `note-server`'s `dispatch` (same name and argument names), then the remote branch at the top of the desktop command (`if let Some(remote) = spaces.remote(&space_id)? { return remote.client.call("<command>", json!({...})).await; }`), then a wrapper in `web/src/api.ts`. The frontend uses one wrapper for both targets.
 - **Ownership:** never accept a user/owner ID from the frontend. Load documents with `get_owned_document` and workspaces with `get_owned_workspace`. Another user's data is reported as NotFound.
 - **DTOs:** response structs live in `note_core::api` and use `#[serde(rename_all = "camelCase")]`.
 - **Web vs desktop frontend:** `IS_WEB` (`import.meta.env.MODE === "web"`) switches the transport and hides desktop-only UI (space management, file pickers). Don't call Tauri APIs on the web path.

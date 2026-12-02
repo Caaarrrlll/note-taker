@@ -10,6 +10,8 @@ export interface SpaceMenu {
   /** Desktop only: create and manage spaces. */
   onNew?: () => void;
   onSettings?: () => void;
+  /** Web only: desktop apps signed in to this account. */
+  onDevices?: () => void;
   /** Desktop only: look for a new version now. */
   onCheckForUpdates?: () => void;
   /** Web only: the signed-in account and sign-out. */
@@ -194,6 +196,11 @@ function SpaceSwitcher({ menu }: { menu: SpaceMenu }) {
           {menu.onCheckForUpdates && (
             <button role="menuitem" className="space-menu-item" onClick={() => choose(menu.onCheckForUpdates!)}>
               <DownloadIcon /> Check for updates…
+            </button>
+          )}
+          {menu.onDevices && (
+            <button role="menuitem" className="space-menu-item" onClick={() => choose(menu.onDevices!)}>
+              Devices…
             </button>
           )}
           {menu.account && (

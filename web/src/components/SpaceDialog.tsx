@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { open as openFileDialog, save as saveFileDialog } from "@tauri-apps/plugin-dialog";
 
-import { errorMessage, spacesApi, type ServerSettings, type Space } from "../api";
-import { databaseNameProblem, DEFAULT_PORTS, ServerFields } from "./ServerFields";
+import { errorMessage, IS_WEB, spacesApi, type ServerSettings, type Space } from "../api";
+import { databaseNameProblem, DEFAULT_PORTS, PasswordInput, ServerFields } from "./ServerFields";
 
 export const SPACE_COLORS = ["#3b82f6", "#ef4444", "#22c55e", "#f59e0b", "#a855f7", "#ec4899", "#14b8a6", "#64748b"];
 
@@ -12,7 +12,8 @@ const DB_FILTERS = [{ name: "Notes database", extensions: ["db", "sqlite"] }];
 const CLOUD_FOLDER = /onedrive|dropbox|google ?drive|icloud/i;
 
 type Location = { kind: "default" } | { kind: "new" | "existing"; path: string };
-type StorageKind = "file" | "server";
+type StorageKind = "file" | "server" | "remote";
+type RemoteTest = { kind: "idle" } | { kind: "testing" } | { kind: "ok" } | { kind: "failed"; message: string };
 type ConnectionTest = { kind: "idle" } | { kind: "testing" } | { kind: "ok"; databaseExists: boolean } | { kind: "failed"; message: string };
 
 interface SpaceDialogProps {
@@ -30,7 +31,11 @@ const sameSettings = (a: ServerSettings, b: ServerSettings) => JSON.stringify(a)
 export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: SpaceDialogProps) {
   const [name, setName] = useState(space?.name ?? "");
   const [color, setColor] = useState(space?.color ?? SPACE_COLORS[1]);
-  const [storage, setStorage] = useState<StorageKind>(space?.server ? "server" : "file");
+  const [storage, setStorage] = useState<StorageKind>(space?.remote ? "remote" : space?.server ? "server" : "file");
+  const [remoteUrl, setRemoteUrl] = useState(space?.remote?.url ?? "");
+  const [remoteEmail, setRemoteEmail] = useState(space?.remote?.email ?? "");
+  const [remotePassword, setRemotePassword] = useState("");
+  const [remoteTest, setRemoteTest] = useState<RemoteTest>({ kind: "idle" });
   const [location, setLocation] = useState<Location>({ kind: "default" });
   const [server, setServer] = useState<ServerSettings>(
     space?.server ?? { engine: "postgres", host: "", port: DEFAULT_PORTS.postgres, database: "", username: "" },
@@ -45,6 +50,7 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
   const [movingToServer, setMovingToServer] = useState(false);
 
   const isServerSpace = Boolean(space?.server);
+  const isRemoteSpace = Boolean(space?.remote);
   const showServerForm = storage === "server" || movingToServer;
   // Server storage needs a valid database name before testing or saving (the field explains why).
   const serverBlocked = showServerForm && databaseNameProblem(server.database) !== null;
@@ -114,6 +120,24 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
       onSaved(moved);
     });
 
+  const testRemote = async () => {
+    setRemoteTest({ kind: "testing" });
+    try {
+      await spacesApi.testRemote(remoteUrl);
+      setRemoteTest({ kind: "ok" });
+    } catch (e) {
+      setRemoteTest({ kind: "failed", message: errorMessage(e) });
+    }
+  };
+
+  const signInAgain = () =>
+    run(async () => {
+      if (!space) return;
+      const saved = await spacesApi.updateRemote(space.id, remoteUrl, remoteEmail, remotePassword);
+      setRemotePassword("");
+      onSaved(saved);
+    });
+
   const testConnection = async () => {
     setTest({ kind: "testing" });
     try {
@@ -133,6 +157,8 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
         }
         onSaved(saved);
         onClose();
+      } else if (storage === "remote") {
+        onSaved(await spacesApi.createRemote(name, color, remoteUrl, remoteEmail, remotePassword));
       } else if (storage === "server") {
         onSaved(await spacesApi.createServer(name, color, server, password, createDatabase));
       } else {
@@ -171,6 +197,8 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
             />
           </label>
 
+          {!IS_WEB && (
+            <>
           <fieldset className="field">
             <legend>Colour</legend>
             <div className="swatches">
@@ -209,6 +237,15 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
                   onClick={() => setStorage("server")}
                 >
                   Database server
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={storage === "remote"}
+                  className={storage === "remote" ? "selected" : ""}
+                  onClick={() => setStorage("remote")}
+                >
+                  Note Taker server
                 </button>
               </div>
             )}
@@ -266,6 +303,79 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
                 )}
               </>
             ) : null}
+
+            {storage === "remote" && (
+              <div className="server-fields">
+                <label className="field">
+                  <span>Server address</span>
+                  <input
+                    value={remoteUrl}
+                    placeholder="https://<domain>"
+                    spellCheck={false}
+                    autoComplete="url"
+                    onChange={(e) => {
+                      setRemoteUrl(e.target.value);
+                      setRemoteTest({ kind: "idle" });
+                    }}
+                  />
+                </label>
+                <div className="field-row">
+                  <label className="field grow">
+                    <span>Email</span>
+                    <input
+                      type="email"
+                      value={remoteEmail}
+                      autoComplete="username"
+                      onChange={(e) => setRemoteEmail(e.target.value)}
+                    />
+                  </label>
+                  <label className="field grow">
+                    <span>Password</span>
+                    <PasswordInput
+                      value={remotePassword}
+                      onChange={setRemotePassword}
+                      autoComplete="current-password"
+                      placeholder={isRemoteSpace ? "Only to sign in again" : ""}
+                    />
+                  </label>
+                </div>
+                <div className="row">
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={busy || remoteTest.kind === "testing" || !remoteUrl.trim()}
+                    onClick={testRemote}
+                  >
+                    {remoteTest.kind === "testing" ? "Testing…" : "Test connection"}
+                  </button>
+                  {remoteTest.kind === "ok" && (
+                    <span className="test-ok" role="status">
+                      A Note Taker server answers at this address.
+                    </span>
+                  )}
+                  {isRemoteSpace && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={busy || !remotePassword}
+                      onClick={signInAgain}
+                    >
+                      Sign in again
+                    </button>
+                  )}
+                </div>
+                {remoteTest.kind === "failed" && (
+                  <p className="form-error" role="alert">
+                    {remoteTest.message}
+                  </p>
+                )}
+                <p className="hint">
+                  {isRemoteSpace
+                    ? "Signing in again gives this computer a new device token and removes the old one."
+                    : "Use the account you created in the web app. This space shows the server workspace with the same name (created if it doesn't exist). Your password isn't stored: the app keeps a device token in your system's keychain, and you can remove this computer later under Devices in the web app."}
+                </p>
+              </div>
+            )}
 
             {showServerForm && (
               <>
@@ -335,6 +445,8 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
             )}
           </fieldset>
 
+            </>
+          )}
           {error && (
             <p className="form-error" role="alert">
               {error}
@@ -373,7 +485,11 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
             <button type="button" className="text-button" onClick={onClose} disabled={busy}>
               Cancel
             </button>
-            <button type="submit" className="primary-button" disabled={busy || !name.trim() || serverBlocked}>
+            <button
+              type="submit"
+              className="primary-button"
+              disabled={busy || !name.trim() || serverBlocked || (!space && storage === "remote" && !(remoteUrl && remoteEmail && remotePassword))}
+            >
               {busy ? "Working…" : space ? "Save" : "Create space"}
             </button>
           </footer>
