@@ -1,3 +1,4 @@
+use serde_json::json;
 use tauri::State;
 use uuid::Uuid;
 
@@ -13,6 +14,9 @@ pub async fn list_documents(
     space_id: String,
     workspace_id: Uuid,
 ) -> AppResult<Vec<DocumentResponse>> {
+    if let Some(remote) = spaces.remote(&space_id)? {
+        return remote.client.call("list_documents", json!({ "workspaceId": workspace_id })).await;
+    }
     let space = spaces.open(&space_id).await?;
     let docs = document_service::list_documents(&space.db, space.user_id, workspace_id).await?;
     Ok(docs.into_iter().map(Into::into).collect())
@@ -24,6 +28,9 @@ pub async fn get_document(
     space_id: String,
     id: Uuid,
 ) -> AppResult<DocumentResponse> {
+    if let Some(remote) = spaces.remote(&space_id)? {
+        return remote.client.call("get_document", json!({ "id": id })).await;
+    }
     let space = spaces.open(&space_id).await?;
     Ok(document_service::get_owned_document(&space.db, space.user_id, id).await?.into())
 }
@@ -36,6 +43,9 @@ pub async fn create_document(
     title: String,
     parent_id: Option<Uuid>,
 ) -> AppResult<DocumentResponse> {
+    if let Some(remote) = spaces.remote(&space_id)? {
+        return remote.client.call("create_document", json!({ "workspaceId": workspace_id, "title": title, "parentId": parent_id })).await;
+    }
     let space = spaces.open(&space_id).await?;
     Ok(document_service::create_document(&space.db, space.user_id, workspace_id, &title, parent_id).await?.into())
 }
@@ -47,6 +57,9 @@ pub async fn update_document_title(
     id: Uuid,
     title: String,
 ) -> AppResult<DocumentResponse> {
+    if let Some(remote) = spaces.remote(&space_id)? {
+        return remote.client.call("update_document_title", json!({ "id": id, "title": title })).await;
+    }
     let space = spaces.open(&space_id).await?;
     Ok(document_service::update_document_title(&space.db, space.user_id, id, &title).await?.into())
 }
@@ -58,6 +71,9 @@ pub async fn archive_document(
     space_id: String,
     id: Uuid,
 ) -> AppResult<Vec<Uuid>> {
+    if let Some(remote) = spaces.remote(&space_id)? {
+        return remote.client.call("archive_document", json!({ "id": id })).await;
+    }
     let space = spaces.open(&space_id).await?;
     document_service::archive_document(&space.db, space.user_id, id).await
 }
@@ -69,6 +85,9 @@ pub async fn move_document(
     id: Uuid,
     parent_id: Option<Uuid>,
 ) -> AppResult<DocumentResponse> {
+    if let Some(remote) = spaces.remote(&space_id)? {
+        return remote.client.call("move_document", json!({ "id": id, "parentId": parent_id })).await;
+    }
     let space = spaces.open(&space_id).await?;
     Ok(document_service::move_document(&space.db, space.user_id, id, parent_id).await?.into())
 }
@@ -80,6 +99,9 @@ pub async fn list_archived_documents(
     space_id: String,
     workspace_id: Uuid,
 ) -> AppResult<Vec<DocumentResponse>> {
+    if let Some(remote) = spaces.remote(&space_id)? {
+        return remote.client.call("list_archived_documents", json!({ "workspaceId": workspace_id })).await;
+    }
     let space = spaces.open(&space_id).await?;
     let docs = document_service::list_archived_documents(&space.db, space.user_id, workspace_id).await?;
     Ok(docs.into_iter().map(Into::into).collect())
@@ -92,6 +114,9 @@ pub async fn restore_document(
     space_id: String,
     id: Uuid,
 ) -> AppResult<Vec<DocumentResponse>> {
+    if let Some(remote) = spaces.remote(&space_id)? {
+        return remote.client.call("restore_document", json!({ "id": id })).await;
+    }
     let space = spaces.open(&space_id).await?;
     let docs = document_service::restore_document(&space.db, space.user_id, id).await?;
     Ok(docs.into_iter().map(Into::into).collect())
@@ -104,6 +129,9 @@ pub async fn delete_document_permanently(
     space_id: String,
     id: Uuid,
 ) -> AppResult<Vec<Uuid>> {
+    if let Some(remote) = spaces.remote(&space_id)? {
+        return remote.client.call("delete_document_permanently", json!({ "id": id })).await;
+    }
     let space = spaces.open(&space_id).await?;
     document_service::delete_document_permanently(&space.db, space.user_id, id).await
 }

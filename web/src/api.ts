@@ -104,16 +104,42 @@ export interface Space {
   path?: string | null;
   /** Server storage (the password lives in the OS keychain). */
   server?: ServerSettings | null;
+  /** Remote storage: a workspace on a Note Taker server (device token in the OS keychain). */
+  remote?: RemoteSettings | null;
 }
 
-/** On the web, the signed-in account is the one and only space. */
-const WEB_SPACE: Space = { id: "server", name: "Notes", color: "#3b82f6", path: "" };
+export interface RemoteSettings {
+  url: string;
+  email: string;
+  workspaceId: string;
+}
+
+export interface Device {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastUsedAt: string;
+}
+
+/** Web: server workspaces are shown as spaces; colours follow their order. */
+const WEB_SPACE_COLORS = ["#3b82f6", "#ef4444", "#22c55e", "#f59e0b", "#a855f7", "#ec4899", "#14b8a6", "#64748b"];
+
+async function listWebSpaces(): Promise<Space[]> {
+  const workspaces = await invoke<Workspace[]>("list_workspaces", {});
+  return workspaces.map((w, i) => ({ id: w.id, name: w.name, color: WEB_SPACE_COLORS[i % WEB_SPACE_COLORS.length] }));
+}
+
 
 /** Spaces: separate sets of notes, each in its own database file (desktop only). */
 export const spacesApi = {
-  list: () => (IS_WEB ? Promise.resolve([WEB_SPACE]) : invoke<Space[]>("list_spaces")),
+  list: () => (IS_WEB ? listWebSpaces() : invoke<Space[]>("list_spaces")),
   /** `path`: an existing notes file to open, or a new file to create; omit for the default location. */
-  create: (name: string, color: string, path: string | null) => invoke<Space>("create_space", { name, color, path }),
+  create: async (name: string, color: string, path: string | null): Promise<Space> => {
+    if (!IS_WEB) return invoke<Space>("create_space", { name, color, path });
+    // Web: a new space is a new workspace in the account.
+    const ws = await invoke<Workspace>("create_workspace", { name });
+    return { id: ws.id, name: ws.name, color };
+  },
   update: (id: string, name: string, color: string) => invoke<Space>("update_space", { id, name, color }),
   /** Removes the space from the list; its file stays on disk. */
   remove: (id: string) => invoke<void>("remove_space", { id }),
@@ -131,6 +157,14 @@ export const spacesApi = {
     invoke<Space>("move_space_to_server", { id, settings, password, createDatabase }),
   /** Copy a server space into a new local SQLite file, check it, switch; the server database is kept. */
   moveToFile: (id: string, path: string) => invoke<Space>("move_space_to_file", { id, path }),
+  /** Does a Note Taker server answer at `url`? */
+  testRemote: (url: string) => invoke<void>("test_remote_server", { url }),
+  /** Sign this device in to a Note Taker server and link the workspace named like the space. */
+  createRemote: (name: string, color: string, url: string, email: string, password: string) =>
+    invoke<Space>("create_remote_space", { name, color, url, email, password }),
+  /** Sign a remote space in again (new device token). */
+  updateRemote: (id: string, url: string, email: string, password: string) =>
+    invoke<Space>("update_remote_space", { id, url, email, password }),
   /** New connection settings; `password: null` keeps the saved one. */
   updateServer: (id: string, settings: ServerSettings, password: string | null) =>
     invoke<Space>("update_server_space", { id, settings, password }),
@@ -177,6 +211,12 @@ export interface AuthStatus {
 }
 
 /** Sign-in for the web app (note-server). */
+/** Web: desktop apps signed in to this account (remote spaces). */
+export const devicesApi = {
+  list: () => invoke<Device[]>("list_devices", {}),
+  revoke: (id: string) => invoke<void>("revoke_device", { id }),
+};
+
 export const authApi = {
   status: async (): Promise<AuthStatus> => {
     const res = await fetch("/api/auth/status", { credentials: "same-origin" });

@@ -251,3 +251,73 @@ async fn login_logout_and_rate_limiting() {
     let locked = call(&app, "/api/auth/login", Some(right), None).await;
     assert_eq!(locked.status, StatusCode::TOO_MANY_REQUESTS, "even the right password waits");
 }
+
+/// POST with the CSRF header and a device token (desktop remote mode).
+async fn call_bearer(app: &Router, uri: &str, body: Value, token: &str) -> Reply {
+    let req = Request::builder()
+        .uri(uri)
+        .method("POST")
+        .header(CSRF_HEADER, CSRF_VALUE)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let cookie = res.headers().get(header::SET_COOKIE).map(|v| v.to_str().unwrap().to_string());
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    Reply { status, cookie, body: serde_json::from_slice(&bytes).unwrap_or(Value::Null) }
+}
+
+#[tokio::test]
+async fn desktop_devices_sign_in_use_and_get_revoked() {
+    let app = test_app(false).await;
+    let browser = setup(&app, "alice@example.com").await;
+
+    let sign_in = json!({ "email": "alice@example.com", "password": "correct horse battery", "deviceName": "Work laptop" });
+    let r = call(&app, "/api/auth/device", Some(sign_in.clone()), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert!(r.cookie.is_none(), "devices get a token, not a cookie");
+    assert_eq!(r.body["user"]["email"], "alice@example.com");
+    let token = r.body["token"].as_str().unwrap().to_string();
+
+    // The token works for commands on its own.
+    let ws = call_bearer(&app, "/api/list_workspaces", json!({}), &token).await;
+    assert_eq!(ws.status, StatusCode::OK);
+    let doc = call_bearer(
+        &app,
+        "/api/create_document",
+        json!({ "workspaceId": ws.body[0]["id"], "title": "From the laptop", "parentId": null }),
+        &token,
+    )
+    .await;
+    assert_eq!(doc.status, StatusCode::OK);
+
+    // The browser sees the device and can revoke it.
+    let devices = call(&app, "/api/list_devices", Some(json!({})), Some(&browser)).await;
+    assert_eq!(devices.body[0]["name"], "Work laptop");
+    assert!(devices.body[0].get("token").is_none() && devices.body[0].get("tokenHash").is_none());
+    let revoke = call(&app, "/api/revoke_device", Some(json!({ "id": devices.body[0]["id"] })), Some(&browser)).await;
+    assert_eq!(revoke.status, StatusCode::OK);
+    let after = call_bearer(&app, "/api/list_workspaces", json!({}), &token).await;
+    assert_eq!(after.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(after.body["kind"], "unauthenticated");
+
+    // A device can sign itself out.
+    let r = call(&app, "/api/auth/device", Some(sign_in), None).await;
+    let token2 = r.body["token"].as_str().unwrap().to_string();
+    let out = call_bearer(&app, "/api/auth/device/sign-out", json!({}), &token2).await;
+    assert_eq!(out.status, StatusCode::NO_CONTENT);
+    assert_eq!(call_bearer(&app, "/api/list_workspaces", json!({}), &token2).await.status, StatusCode::UNAUTHORIZED);
+
+    // Forged tokens and wrong passwords are refused; failures count toward the shared limit.
+    assert_eq!(call_bearer(&app, "/api/list_workspaces", json!({}), "forged").await.status, StatusCode::UNAUTHORIZED);
+    let wrong = json!({ "email": "alice@example.com", "password": "nope", "deviceName": "x" });
+    assert_eq!(call(&app, "/api/auth/device", Some(wrong.clone()), None).await.status, StatusCode::UNAUTHORIZED);
+    for _ in 1..MAX_FAILED_LOGINS {
+        call(&app, "/api/auth/device", Some(wrong.clone()), None).await;
+    }
+    let browser_login = json!({ "email": "alice@example.com", "password": "correct horse battery" });
+    let locked = call(&app, "/api/auth/login", Some(browser_login), None).await;
+    assert_eq!(locked.status, StatusCode::TOO_MANY_REQUESTS, "device and browser sign-ins share the limit");
+}

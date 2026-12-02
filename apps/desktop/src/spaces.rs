@@ -22,7 +22,10 @@ use note_core::db::server::{self, ServerSettings};
 use note_core::db::{self, DbConfig};
 use note_core::entities::{blocks, documents, users, workspaces};
 use note_core::error::{AppError, AppResult};
+use note_core::api::WorkspaceResponse;
 use note_core::services::{auth_service, workspace_service};
+
+use crate::remote::{self, RemoteClient};
 
 /// File name of the first space, so installs from before spaces keep their notes.
 const LEGACY_DB_FILE: &str = db::DEFAULT_SQLITE_FILE;
@@ -44,6 +47,36 @@ pub struct Space {
     /// Server storage: where the space's database lives (password in the keychain).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<ServerSettings>,
+    /// Remote storage: a workspace on a Note Taker server (device token in the keychain).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<RemoteSettings>,
+}
+
+/// Where a remote space lives on a Note Taker server.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteSettings {
+    /// `https://…` of the note-server.
+    pub url: String,
+    /// The account signed in on this device.
+    pub email: String,
+    /// The workspace on the server that holds this space's pages.
+    pub workspace_id: Uuid,
+}
+
+/// A remote space ready to use: client plus the workspace it's bound to.
+#[derive(Clone)]
+pub struct RemoteSpace {
+    pub client: RemoteClient,
+    pub workspace_id: Uuid,
+}
+
+/// "Note Taker on <computer name>", shown in the server's device list.
+fn device_name() -> String {
+    let host = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "this computer".into());
+    format!("Note Taker on {host}")
 }
 
 /// Result of "Test connection".
@@ -105,6 +138,7 @@ pub struct Spaces {
     first_space_override: Option<DbConfig>,
     list: Mutex<Vec<Space>>,
     open: AsyncMutex<HashMap<String, OpenSpace>>,
+    remotes: Mutex<HashMap<String, RemoteSpace>>,
 }
 
 fn validate_name(name: &str) -> AppResult<String> {
@@ -149,6 +183,7 @@ impl Spaces {
             first_space_override,
             list: Mutex::new(spaces),
             open: AsyncMutex::new(HashMap::new()),
+            remotes: Mutex::new(HashMap::new()),
         };
 
         if this.list().is_empty() {
@@ -158,6 +193,7 @@ impl Spaces {
                 color: "#3b82f6".into(),
                 path: Some(this.data_dir.join(LEGACY_DB_FILE)),
                 server: None,
+                remote: None,
             };
             this.list.lock().unwrap_or_else(|e| e.into_inner()).push(personal);
             this.save().map_err(|e| e.to_string())?;
@@ -198,7 +234,9 @@ impl Spaces {
         let url = match (&space.path, &space.server) {
             (Some(path), _) => db::sqlite_url_for(path),
             (None, Some(server)) => server.url(&load_password(&space.id)?)?,
-            (None, None) => return Err(AppError::Internal("Space has no storage".into())),
+            (None, None) => {
+                return Err(AppError::Invalid("This space lives on a Note Taker server; it has no local database".into()))
+            }
         };
         Ok(DbConfig { url, max_connections: None })
     }
@@ -249,7 +287,7 @@ impl Spaces {
         let id = Uuid::new_v4().to_string();
         let path = path.unwrap_or_else(|| self.data_dir.join(format!("space-{id}.db")));
         self.ensure_path_unused(&path, None)?;
-        let space = Space { id, name: validate_name(name)?, color: validate_color(color)?, path: Some(path), server: None };
+        let space = Space { id, name: validate_name(name)?, color: validate_color(color)?, path: Some(path), server: None, remote: None };
 
         self.list.lock().unwrap_or_else(|e| e.into_inner()).push(space.clone());
         // Open right away, so a bad location or a file that isn't a notes
@@ -320,6 +358,7 @@ impl Spaces {
             color: validate_color(color)?,
             path: None,
             server: Some(settings),
+            remote: None,
         };
 
         if create_database {
@@ -368,6 +407,128 @@ impl Spaces {
         Ok(updated)
     }
 
+    /// The space's server connection if it's a remote space, `None` otherwise.
+    /// A missing token (signed out) is `Unauthenticated`.
+    pub fn remote(&self, id: &str) -> AppResult<Option<RemoteSpace>> {
+        if let Some(cached) = self.remotes.lock().unwrap_or_else(|e| e.into_inner()).get(id) {
+            return Ok(Some(cached.clone()));
+        }
+        let space = self.get(id)?;
+        let Some(settings) = space.remote else {
+            return Ok(None);
+        };
+        let token = load_password(id)?;
+        if token.is_empty() {
+            return Err(AppError::Unauthenticated);
+        }
+        let remote = RemoteSpace { client: RemoteClient::new(&settings.url, token)?, workspace_id: settings.workspace_id };
+        self.remotes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_string(), remote.clone());
+        Ok(Some(remote))
+    }
+
+    /// The server workspace for a space: `keep` if it still exists, else the one
+    /// named like the space, else a new one with that name.
+    async fn link_workspace(client: &RemoteClient, name: &str, keep: Option<Uuid>) -> AppResult<Uuid> {
+        let list: Vec<WorkspaceResponse> = client.call("list_workspaces", serde_json::json!({})).await?;
+        if let Some(id) = keep.filter(|id| list.iter().any(|w| w.id == *id)) {
+            return Ok(id);
+        }
+        if let Some(w) = list.iter().find(|w| w.name.trim().eq_ignore_ascii_case(name.trim())) {
+            return Ok(w.id);
+        }
+        let created: WorkspaceResponse = client.call("create_workspace", serde_json::json!({ "name": name })).await?;
+        Ok(created.id)
+    }
+
+    /// A space on a Note Taker server: sign this device in, then link the
+    /// workspace named like the space (created if missing).
+    pub async fn create_remote(&self, name: &str, color: &str, url: &str, email: &str, password: &str) -> AppResult<Space> {
+        let (name, color) = (validate_name(name)?, validate_color(color)?);
+        let url = remote::normalize_url(url)?;
+        let email = email.trim().to_string();
+        if email.is_empty() {
+            return Err(AppError::Invalid("Enter the email of your account on the server".into()));
+        }
+
+        let token = remote::sign_in(&url, &email, password, &device_name()).await?;
+        let client = RemoteClient::new(&url, token.clone())?;
+        let linked = Self::link_workspace(&client, &name, None).await;
+        let workspace_id = match linked {
+            Ok(id) => id,
+            Err(e) => {
+                remote::sign_out(&url, &token).await;
+                return Err(e);
+            }
+        };
+        let taken = self
+            .list()
+            .iter()
+            .any(|s| s.remote.as_ref().is_some_and(|r| r.url == url && r.workspace_id == workspace_id));
+        if taken {
+            remote::sign_out(&url, &token).await;
+            return Err(AppError::Invalid(
+                "Another space already shows that workspace on this server; give this space a different name".into(),
+            ));
+        }
+
+        let space = Space {
+            id: Uuid::new_v4().to_string(),
+            name,
+            color,
+            path: None,
+            server: None,
+            remote: Some(RemoteSettings { url: url.clone(), email, workspace_id }),
+        };
+        if let Err(e) = save_password(&space.id, &token) {
+            remote::sign_out(&url, &token).await;
+            return Err(e);
+        }
+        self.list.lock().unwrap_or_else(|e| e.into_inner()).push(space.clone());
+        self.save()?;
+        Ok(space)
+    }
+
+    /// Sign in again (e.g. after the device was revoked, or a new server address).
+    /// Keeps the same workspace when it still exists; the old token is revoked.
+    pub async fn update_remote(&self, id: &str, url: &str, email: &str, password: &str) -> AppResult<Space> {
+        let space = self.get(id)?;
+        let Some(old) = space.remote.clone() else {
+            return Err(AppError::Invalid("This space isn't on a Note Taker server".into()));
+        };
+        let url = remote::normalize_url(url)?;
+        let email = email.trim().to_string();
+
+        let token = remote::sign_in(&url, &email, password, &device_name()).await?;
+        let client = RemoteClient::new(&url, token.clone())?;
+        let keep = (url == old.url).then_some(old.workspace_id);
+        let workspace_id = match Self::link_workspace(&client, &space.name, keep).await {
+            Ok(id) => id,
+            Err(e) => {
+                remote::sign_out(&url, &token).await;
+                return Err(e);
+            }
+        };
+
+        if let Ok(old_token) = load_password(id) {
+            if !old_token.is_empty() {
+                remote::sign_out(&old.url, &old_token).await;
+            }
+        }
+        save_password(id, &token)?;
+        let updated = {
+            let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
+            let s = list.iter_mut().find(|s| s.id == id).ok_or(AppError::NotFound("Space"))?;
+            s.remote = Some(RemoteSettings { url, email, workspace_id });
+            s.clone()
+        };
+        self.save()?;
+        self.remotes.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        Ok(updated)
+    }
+
     /// Remove a space from the list. Its data is kept: the SQLite file stays on
     /// disk, and a server database is left untouched. A saved password is deleted.
     pub async fn remove(&self, id: &str) -> AppResult<()> {
@@ -376,9 +537,15 @@ impl Spaces {
             return Err(AppError::Invalid("You can't remove the only space".into()));
         }
         self.close(id).await;
+        self.remotes.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         self.list.lock().unwrap_or_else(|e| e.into_inner()).retain(|s| s.id != id);
         self.save()?;
-        if space.server.is_some() {
+        if let Some(remote) = &space.remote {
+            if let Ok(token) = load_password(id) {
+                remote::sign_out(&remote.url, &token).await;
+            }
+        }
+        if space.server.is_some() || space.remote.is_some() {
             delete_password(id);
         }
         Ok(())
@@ -389,6 +556,9 @@ impl Spaces {
     /// is kept until the user deletes it.
     pub async fn move_file(&self, id: &str, new_path: PathBuf) -> AppResult<Space> {
         let space = self.get(id)?;
+        if space.remote.is_some() {
+            return Err(AppError::Invalid("Spaces on a Note Taker server can't be moved yet".into()));
+        }
         if space.path.is_none() {
             return Err(AppError::Invalid("This space is stored on a database server, not in a file".into()));
         }
@@ -478,6 +648,9 @@ impl Spaces {
         create_database: bool,
     ) -> AppResult<Space> {
         let space = self.get(id)?;
+        if space.remote.is_some() {
+            return Err(AppError::Invalid("Spaces on a Note Taker server can't be moved yet".into()));
+        }
         if space.path.is_none() {
             return Err(AppError::Invalid("This space is already on a database server".into()));
         }
@@ -512,6 +685,9 @@ impl Spaces {
     /// use that. The server database stays as it was.
     pub async fn move_to_file(&self, id: &str, new_path: PathBuf) -> AppResult<Space> {
         let space = self.get(id)?;
+        if space.remote.is_some() {
+            return Err(AppError::Invalid("Spaces on a Note Taker server can't be moved yet".into()));
+        }
         if space.server.is_none() {
             return Err(AppError::Invalid("This space is already a local file; use Move file".into()));
         }
@@ -701,6 +877,80 @@ mod tests {
             // A second move into the same (now non-empty) database is refused.
             let again = spaces.move_storage(&id, &config, |_| {}).await;
             assert!(matches!(again, Err(AppError::Invalid(_))));
+        });
+    }
+
+    /// A real note-server on a random local port (in-memory SQLite).
+    async fn start_note_server() -> String {
+        let db = db::connect(&DbConfig { url: "sqlite::memory:".into(), max_connections: None }).await.unwrap();
+        let config = note_server::Config {
+            registration_open: false,
+            session_ttl: chrono::Duration::days(1),
+            cookie_secure: false,
+            web_dir: None,
+        };
+        let app = note_server::app(note_server::AppState::new(db, config));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tauri::async_runtime::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        format!("http://{addr}")
+    }
+
+    #[test]
+    fn remote_space_talks_to_a_real_note_server() {
+        use note_core::api::{BlockResponse, DocumentResponse};
+        use note_core::services::block_service::BlockInput;
+        use serde_json::json;
+
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        tauri::async_runtime::block_on(async {
+            let base = start_note_server().await;
+            remote::check_server(&base).await.expect("reachable Note Taker server");
+
+            // First-run setup in the "browser".
+            let setup = reqwest::Client::new()
+                .post(format!("{base}/api/auth/setup"))
+                .header("X-Requested-With", "note-taker")
+                .json(&json!({ "email": "me@example.com", "displayName": "Me", "password": "correct horse battery" }))
+                .send()
+                .await
+                .unwrap();
+            assert!(setup.status().is_success());
+
+            assert!(matches!(
+                remote::sign_in(&base, "me@example.com", "wrong", "test").await,
+                Err(AppError::InvalidCredentials)
+            ));
+            let token = remote::sign_in(&base, "me@example.com", "correct horse battery", "test").await.unwrap();
+            let client = RemoteClient::new(&base, token.clone()).unwrap();
+
+            // Link: creates "Personal" next to the default workspace, then finds it again.
+            let ws = Spaces::link_workspace(&client, "Personal", None).await.unwrap();
+            assert_eq!(Spaces::link_workspace(&client, "personal", None).await.unwrap(), ws, "found by name");
+            assert_eq!(Spaces::link_workspace(&client, "Other", Some(ws)).await.unwrap(), ws, "kept when it exists");
+            let all: Vec<WorkspaceResponse> = client.call("list_workspaces", json!({})).await.unwrap();
+            assert_eq!(all.len(), 2);
+
+            // Notes round-trip through the server.
+            let doc: DocumentResponse = client
+                .call("create_document", json!({ "workspaceId": ws, "title": "Remote page", "parentId": null }))
+                .await
+                .unwrap();
+            let content = json!({ "type": "paragraph", "content": [{ "type": "text", "text": "over HTTPS" }] });
+            let blocks = vec![BlockInput { id: None, block_type: "paragraph".into(), content: content.clone() }];
+            client
+                .call::<()>("save_document_blocks", json!({ "documentId": doc.id, "blocks": blocks }))
+                .await
+                .unwrap();
+            let back: Vec<BlockResponse> = client.call("get_document_blocks", json!({ "documentId": doc.id })).await.unwrap();
+            assert_eq!(back[0].content, content);
+
+            // Signed out: the same client now gets "unauthenticated".
+            remote::sign_out(&base, &token).await;
+            let after = client.call::<Vec<WorkspaceResponse>>("list_workspaces", json!({})).await;
+            assert!(matches!(after, Err(AppError::Unauthenticated)));
         });
     }
 

@@ -1,4 +1,5 @@
 mod commands;
+mod remote;
 mod spaces;
 
 use tauri::Manager;
@@ -36,6 +37,8 @@ fn show_fatal_errors() {
 
 pub fn run() {
     show_fatal_errors();
+    // TLS for remote spaces (reqwest is built without a default crypto provider).
+    let _ = rustls::crypto::ring::default_provider().install_default();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -53,6 +56,9 @@ pub fn run() {
             commands::update_server_space,
             commands::move_space_to_server,
             commands::move_space_to_file,
+            commands::test_remote_server,
+            commands::create_remote_space,
+            commands::update_remote_space,
             commands::get_current_user,
             commands::list_workspaces,
             commands::create_workspace,

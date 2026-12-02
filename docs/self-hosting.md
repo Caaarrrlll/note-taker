@@ -57,6 +57,18 @@ Security notes:
 - **Forged requests:** every API call must carry `X-Requested-With: note-taker`, which other sites can't add to cross-site requests. The server never enables CORS.
 - **Users:** each user only sees their own pages.
 
+## Desktop app: remote spaces
+
+The desktop app can open a space that lives on this server:
+1. In the desktop app, open **New space** and choose **Note Taker server**.
+2. Enter `https://<domain>` plus the email and password of your web account.
+
+The space shows the workspace with the same name, and creates it if it doesn't exist. In the web app, each workspace is a space in the switcher, so both show the same notes.
+
+- **Device token:** the desktop app stores a device token in the OS keychain, not your password. It sends the token as `Authorization: Bearer …` over HTTPS. Plain HTTP is refused, except to localhost.
+- **Revoking:** **Devices…** in the web app's space menu lists signed-in computers. Removing one signs it out at once, and its space shows "signed out" until you choose **Sign in again**.
+- **Only HTTPS is needed:** the desktop never talks to the database, so the database can stay private behind the proxy.
+
 ## Backups
 
 - **SQLite:** back up the `/data` folder. For a consistent copy, stop the container first, or copy `notes.db` together with `notes.db-wal`.

@@ -143,13 +143,13 @@ Typical setup: a **Work** space in a local SQLite file on the work laptop (work 
 _Status: local SQLite spaces work (switcher, new/settings/remove, choose or move the file). Remote and direct-DB spaces, keychain secrets and "test connection" come with Phase 7._
 
 - [x] Space list in a local config file (`spaces.json` in the app config dir): ID, name, colour/icon, storage kind (D11: `sqlite` with a file path, `remote` with a server URL, or a direct DB URL for development), last-opened page
-- [~] Secrets in the OS keychain (Windows Credential Manager / Secret Service / macOS Keychain), not in `spaces.json`: the device token of a `remote` space, or the password of a direct DB connection _(done for database-server spaces: password per space in the keychain via `keyring`; device tokens come with remote spaces)_
+- [x] Secrets in the OS keychain (Windows Credential Manager / Secret Service / macOS Keychain), not in `spaces.json`: the device token of a `remote` space, or the password of a direct DB connection _(done for database-server spaces: password per space in the keychain via `keyring`; device tokens come with remote spaces)_ _(remote spaces: the device token, under the same keychain entry as database passwords)_
 - [x] First run: one "Personal" space on the default local SQLite file. Existing installs migrate to that space without moving data.
 - [x] `DATABASE_URL` keeps working as a dev/CI override for the default space
 
 **Backend**
 - [x] Hold one connection pool per open local or direct-DB space (opened lazily, closed when a space is removed). Migrations run per connection, as today.
-- [ ] `remote` spaces hold an HTTP client instead of a pool. Each command is forwarded to the server's matching JSON endpoint (Phase 7, D7) with the device token; the server runs the same services. Needs Phase 7 first.
+- [x] `remote` spaces hold an HTTP client instead of a pool. Each command is forwarded to the server's matching JSON endpoint (Phase 7, D7) with the device token; the server runs the same services. Needs Phase 7 first. _(`apps/desktop/src/remote.rs`; each note command forwards to `POST /api/<command>` with `Authorization: Bearer`; HTTPS required except on localhost)_
 - [x] Commands take a `space_id`; services stay unchanged (they already take a connection and `user_id`)
 - [x] Each space's database keeps its own local user and workspace, created on first connect, as today
 - [x] "Test connection" command for the settings screen _(`test_server_connection`: TCP check with a precise reason, then login and "does the database exist")_
@@ -157,7 +157,7 @@ _Status: local SQLite spaces work (switcher, new/settings/remove, choose or move
 
 **Frontend**
 - [x] Space switcher at the top of the sidebar (name + colour), with keyboard shortcut
-- [~] Space settings: rename, colour, storage (local file, or remote: server URL + sign in to get a device token; the direct DB form only in a developer section), test connection, remove space (data is never deleted by removing a space) _(database-server form done: engine, host, port, database, user, password with show/hide toggle, test connection, create database; remote sign-in still to do)_
+- [x] Space settings: rename, colour, storage (local file, or remote: server URL + sign in to get a device token; the direct DB form only in a developer section), test connection, remove space (data is never deleted by removing a space) _(database-server form done: engine, host, port, database, user, password with show/hide toggle, test connection, create database; remote sign-in still to do)_ _(remote: server address, email, password with toggle, Test connection, Sign in again)_
 - [x] Local SQLite location per space: pick where the space's database file lives (file picker via the Tauri dialog plugin). Options: create a new file in a chosen folder, open an existing `notes.db`, or move the current file to a new folder (copy, verify, switch; the old file is kept until the user deletes it). The path is stored in `spaces.json`; default stays `<app_data_dir>/<space>.db`. Warn when the folder is cloud-synced (OneDrive, Dropbox, Google Drive): opening the same file from two machines at once can corrupt it.
 - [x] Clear status when a server space is unreachable (with retry), without blocking the other spaces _(the space shows "Couldn't open" with the reason and Retry; other spaces are unaffected; 10 s connect timeout)_
 - [x] Remember the last open page per space
@@ -170,6 +170,13 @@ _Status: local SQLite spaces work (switcher, new/settings/remove, choose or move
 - [x] `note-server` creates its own database on start too (`CREATE_DATABASE`, default on)
 - [x] Database name chosen per person (placeholder `surname-firstname-notes-db`, no auto-suggestion), checked live as you type: invalid characters are named, and Test/Create stay disabled until it's valid
 - [ ] Docs/hint for shared servers: a distinct name keeps data apart but not private. Real separation needs one database user per person (often needs the server admin at work); otherwise use remote spaces via `note-server`. Documented in `docs/database.md`.
+
+**Remote spaces** (a desktop space on your Note Taker server)
+- [x] New space → **Note Taker server**: address, email, password; links the server workspace named like the space (created if missing)
+- [x] Web app: the account's workspaces are its spaces (switcher + New space), so a remote space shows up in the browser under the same name
+- [x] Signed out (device removed or token gone): the space says so and Space settings → Sign in again restores it
+- [ ] Move a local space's notes into a remote space (copy into the account's workspace); today: create the remote space, then copy pages over, or use `note-transfer` on the server
+- [ ] Rename/remove server workspaces from the web app
 
 **Moving a space between storages**
 - [x] "Move to server" / "Move to local file" in space settings, using the Phase 2 transfer tool's library code _(database servers now; `note-server` remote spaces come with part B)_
@@ -231,7 +238,7 @@ Run the same app in a browser, served from one container on a home server (e.g. 
 - [x] Sessions: random session IDs in a DB `sessions` table, sent as `HttpOnly`, `Secure`, `SameSite=Lax` cookies, with expiry and logout _(only a SHA-256 hash of each token is stored)_
 - [x] Per-request user: replace the app-wide `Session` with a user from the session cookie. Services already take `user_id` and check ownership.
 - [x] First-run setup: the first visitor creates the admin account. After that, registration is closed by default (`REGISTRATION=closed|invite|open`). _(first account via setup; `REGISTRATION=closed|open`; no invites or admin role yet)_
-- [ ] **Device tokens** for desktop clients in remote mode (D8): signing in from the desktop app creates a long, random token stored hashed in a `device_tokens` table (user, device name, created, last used), sent as `Authorization: Bearer`. The app keeps it in the OS keychain. A "Devices" page lists them and revokes one without touching the others (e.g. a lost or returned work laptop). Browser sessions keep using cookies.
+- [x] **Device tokens** for desktop clients in remote mode (D8): signing in from the desktop app creates a long, random token stored hashed in a `device_tokens` table (user, device name, created, last used), sent as `Authorization: Bearer`. The app keeps it in the OS keychain. A "Devices" page lists them and revokes one without touching the others (e.g. a lost or returned work laptop). Browser sessions keep using cookies. _(`device_tokens` table (hashes only), `POST /api/auth/device`, `/api/auth/device/sign-out`, `list_devices`/`revoke_device`; Devices dialog in the web app. Token in the keychain; removing a space signs the device out)_
 - [x] Rate-limit login attempts. Constant-time handling of unknown emails. _(10 failures per email / 15 min; unknown emails get a dummy hash check)_
 - [x] CSRF protection for state-changing requests (SameSite cookies + an origin check) _(required `X-Requested-With: note-taker` header + SameSite=Lax; no CORS)_
 - [ ] Change password; an admin can reset passwords and disable users
@@ -248,8 +255,8 @@ Run the same app in a browser, served from one container on a home server (e.g. 
 - [x] Docs: backups (copy the SQLite file, or use a Postgres/MariaDB container on the same server via `DATABASE_URL`)
 
 **Tests**
-- [~] HTTP API integration tests (auth required, ownership enforced, cookie flags, device token create/use/revoke) _(9 tests in `note-server`; device tokens not built yet)_
-- [ ] Desktop remote-mode tests against a test server: open, edit and save a page in a remote space; a revoked token gives a clear "signed out" state
+- [x] HTTP API integration tests (auth required, ownership enforced, cookie flags, device token create/use/revoke) _(9 tests in `note-server`; device tokens not built yet)_ _(10 tests in `note-server`, incl. device sign-in, use, revoke, self sign-out and the shared login limit)_
+- [x] Desktop remote-mode tests against a test server: open, edit and save a page in a remote space; a revoked token gives a clear "signed out" state _(desktop test against an in-process note-server: sign in, link workspace, page and blocks round trip, sign-out gives `unauthenticated`)_
 - [x] CI: build the container image on every PR, and smoke-test `/healthz` and login _(`docker` job: build, then smoke-test health, setup, an authenticated call and the web app)_
 
 ## Phase 8: Going public

@@ -146,6 +146,33 @@ async fn sessions_resolve_expire_and_log_out() {
 }
 
 #[tokio::test]
+async fn device_tokens_sign_in_list_and_revoke() {
+    let db = test_db().await;
+    let user = seed_user(&db).await;
+    let other = seed_user(&db).await;
+
+    let laptop = create_device_token(&db, user.id, "Work laptop").await.unwrap();
+    let pc = create_device_token(&db, user.id, "  ").await.unwrap();
+    assert_ne!(laptop, pc);
+    assert_eq!(user_for_device_token(&db, &laptop).await.unwrap(), Some(user.id));
+    assert_eq!(user_for_device_token(&db, "forged").await.unwrap(), None);
+
+    let devices = list_devices(&db, user.id).await.unwrap();
+    assert_eq!(devices.len(), 2);
+    assert!(devices.iter().any(|d| d.name == "Desktop app"), "blank names get a default");
+    assert!(devices.iter().all(|d| d.token_hash != laptop), "only hashes are stored");
+
+    let laptop_id = devices.iter().find(|d| d.name == "Work laptop").unwrap().id;
+    assert!(matches!(revoke_device(&db, other.id, laptop_id).await, Err(AppError::NotFound(_))), "not yours");
+    revoke_device(&db, user.id, laptop_id).await.unwrap();
+    assert_eq!(user_for_device_token(&db, &laptop).await.unwrap(), None, "revoked");
+    assert_eq!(user_for_device_token(&db, &pc).await.unwrap(), Some(user.id), "others keep working");
+
+    delete_device_token(&db, &pc).await.unwrap();
+    assert!(list_devices(&db, user.id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn has_accounts_ignores_the_local_user() {
     let db = test_db().await;
     ensure_local_user(&db).await.unwrap();

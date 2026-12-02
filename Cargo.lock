@@ -3122,11 +3122,15 @@ dependencies = [
 name = "note-taker"
 version = "0.3.0"
 dependencies = [
+ "axum",
  "chrono",
  "dotenvy",
  "keyring",
  "note-core",
+ "note-server",
+ "reqwest",
  "rfd",
+ "rustls",
  "sea-orm",
  "serde",
  "serde_json",
@@ -3136,6 +3140,8 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-shell",
  "tauri-plugin-updater",
+ "tokio",
+ "url",
  "uuid",
 ]
 
