@@ -154,6 +154,14 @@ jobs:
 
           echo "Built-in healthcheck"
           docker exec notes /app/note-server healthcheck
+
+          echo "note-transfer is in the image (--help prints usage and exits 2)"
+          set +e
+          docker exec notes /app/note-transfer --help 2> transfer-help.txt
+          status=$?
+          set -e
+          grep --quiet "Usage: note-transfer" transfer-help.txt
+          test "$status" -eq 2
       - name: Container logs
         if: always()
         run: docker logs notes || true

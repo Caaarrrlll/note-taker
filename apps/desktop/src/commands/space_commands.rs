@@ -77,3 +77,23 @@ pub async fn update_server_space(
 ) -> AppResult<Space> {
     spaces.update_server(&id, settings, password.as_deref()).await
 }
+
+/// Copy a file space into a database on a server (created if missing and
+/// `createDatabase`), check the copy, and switch to it. The file is kept.
+#[tauri::command]
+pub async fn move_space_to_server(
+    spaces: State<'_, Spaces>,
+    id: String,
+    settings: ServerSettings,
+    password: String,
+    create_database: bool,
+) -> AppResult<Space> {
+    spaces.move_to_server(&id, settings, &password, create_database).await
+}
+
+/// Copy a server space into a new local SQLite file, check it, and switch to
+/// it. The server database is kept.
+#[tauri::command]
+pub async fn move_space_to_file(spaces: State<'_, Spaces>, id: String, path: String) -> AppResult<Space> {
+    spaces.move_to_file(&id, PathBuf::from(path)).await
+}

@@ -20,10 +20,11 @@ web/                     Frontend: React + TypeScript + BlockNote (Vite root; bu
   src/editorSchema.tsx   BlockNote schema: default blocks + custom blocks (pageLink)
   src/pagesContext.ts    Page list, navigation, trash/restore for components inside the editor
   src/pendingSaves.ts    Flush-on-close registry for debounced saves
-Cargo.toml               Cargo workspace (D12): members crates/note-core, crates/note-server, apps/desktop; shared dependency versions
+Cargo.toml               Cargo workspace (D12): members crates/note-core, crates/note-server, crates/note-transfer, apps/desktop; shared dependency versions
 crates/note-core/        Core library: everything that touches the database (no Tauri, no HTTP)
   src/api.rs             Response DTOs shared by desktop commands and note-server (same JSON everywhere)
   src/error.rs           AppError, serialized to the frontend as { kind, message }
+  src/transfer.rs        copy_all: copy a whole notes database to an empty one (any backend), checked by row counts
   src/services/          Business logic + queries; generic over `ConnectionTrait`
   src/services/tests.rs  Integration tests (in-memory SQLite by default)
   src/entities/          SeaORM entity models (users, workspaces, documents, blocks)
@@ -33,6 +34,7 @@ crates/note-core/        Core library: everything that touches the database (no 
 crates/note-server/      Web server (axum): POST /api/<command> mirrors the Tauri commands; /api/auth/*; serves web/dist
   src/lib.rs             Router, auth (cookie sessions, CSRF header, login rate limit), command dispatch
   src/tests.rs           HTTP integration tests
+crates/note-transfer/    CLI: note-transfer --from <URL|FILE> --to <URL|FILE> [--create-database] [--dry-run]
 apps/desktop/            Desktop app (Tauri shell), depends on note-core
   src/lib.rs             App entry: .env, DB connect, local-user sign-in, app.manage(...), commands
   src/spaces.rs          Spaces: spaces.json + one lazily opened pool (and local user) per space; a space is a SQLite file or a PostgreSQL/MariaDB database (password in the OS keychain via `keyring`)

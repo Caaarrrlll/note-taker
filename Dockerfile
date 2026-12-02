@@ -27,7 +27,7 @@ RUN npm run build:web
 
 
 # -----------------------------------------------------------------------------
-# Stage 2: build note-server (only the server crate; no desktop/Tauri deps)
+# Stage 2: build note-server and note-transfer (no desktop/Tauri deps)
 # -----------------------------------------------------------------------------
 FROM rust:1-bookworm AS server
 
@@ -41,7 +41,8 @@ COPY apps ./apps
 RUN cargo build \
         --release \
         --locked \
-        --package note-server
+        --package note-server \
+        --package note-transfer
 
 
 # -----------------------------------------------------------------------------
@@ -67,6 +68,7 @@ RUN useradd \
 WORKDIR /app
 
 COPY --from=server /src/target/release/note-server /app/note-server
+COPY --from=server /src/target/release/note-transfer /app/note-transfer
 COPY --from=web /src/web/dist /app/web
 
 ENV DATA_DIR=/data \

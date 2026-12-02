@@ -1,0 +1,12 @@
+[package]
+name = "note-transfer"
+description = "Copy a Note Taker database to another (SQLite, PostgreSQL, MariaDB/MySQL)"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+note-core = { path = "../note-core" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

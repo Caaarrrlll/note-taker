@@ -80,12 +80,12 @@ Move all data from one backend to another, for example from a local SQLite file 
 - Never modify the source. Recommend a backup first (copying the SQLite file is enough).
 
 **Tasks**
-- [ ] Convert the repo to a Cargo workspace and extract the `note-db` crate
-- [ ] `note-transfer` CLI (clap) with the steps above
-- [ ] `--dry-run`: report counts without writing
-- [ ] Tests: SQLite to SQLite in the default suite. SQLite to Postgres and SQLite to MySQL when `TEST_DATABASE_URL` is set, and in CI.
-- [ ] Later: in-app "Move my data" screen calling the same library code
-- [ ] Docs: a "Moving from SQLite to a server DB" guide in the README
+- [x] Convert the repo to a Cargo workspace and extract the `note-db` crate _(done as `crates/note-core` (D12))_
+- [x] `note-transfer` CLI (clap) with the steps above _(`crates/note-transfer`, plain argument parsing; URLs or file paths, also via NOTE_TRANSFER_FROM/TO so passwords stay out of process listings; `--create-database`)_
+- [x] `--dry-run`: report counts without writing _(source counts and whether the target exists)_
+- [x] Tests: SQLite to SQLite in the default suite. SQLite to Postgres and SQLite to MySQL when `TEST_DATABASE_URL` is set, and in CI. _(core: copy unchanged, refuse a non-empty target, SQLite to PostgreSQL/MySQL/MariaDB in CI; desktop: move storage end to end)_
+- [x] Later: in-app "Move my data" screen calling the same library code _(Move to database server / Move to a local file in space settings)_
+- [x] Docs: a "Moving from SQLite to a server DB" guide in the README _(in `docs/database.md`)_
 
 ## Phase 3: Usable backend
 
@@ -172,8 +172,8 @@ _Status: local SQLite spaces work (switcher, new/settings/remove, choose or move
 - [ ] Docs/hint for shared servers: a distinct name keeps data apart but not private. Real separation needs one database user per person (often needs the server admin at work); otherwise use remote spaces via `note-server`. Documented in `docs/database.md`.
 
 **Moving a space between storages**
-- [ ] "Move to server" / "Move to local file" in space settings, using the Phase 2 transfer tool's library code
-- [ ] Copy first, verify row counts, then switch the space over; the old storage is kept until the user deletes it
+- [x] "Move to server" / "Move to local file" in space settings, using the Phase 2 transfer tool's library code _(database servers now; `note-server` remote spaces come with part B)_
+- [x] Copy first, verify row counts, then switch the space over; the old storage is kept until the user deletes it _(`note_core::transfer::copy_all`: one transaction, ids and timestamps kept, counts compared)_
 
 **Encryption** (optional, per space; D10)
 

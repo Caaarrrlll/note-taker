@@ -435,6 +435,115 @@ impl Spaces {
         }
         Ok(moved)
     }
+
+    /// Copy the space's notes into `target` (already migrated, must be empty),
+    /// check the copy, and switch the space to it with `apply`. The old storage
+    /// is left as it was.
+    async fn move_storage(
+        &self,
+        id: &str,
+        target_config: &DbConfig,
+        apply: impl FnOnce(&mut Space),
+    ) -> AppResult<Space> {
+        let source = self.open(id).await?;
+        let target_db = db::connect(target_config).await?;
+        if let Err(e) = note_core::transfer::copy_all(&source.db, &target_db).await {
+            let _ = target_db.close().await;
+            return Err(e);
+        }
+        let user = auth_service::ensure_local_user(&target_db).await?;
+        let target = OpenSpace { db: target_db, user_id: user.id };
+
+        let moved = {
+            let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
+            let s = list.iter_mut().find(|s| s.id == id).ok_or(AppError::NotFound("Space"))?;
+            apply(s);
+            s.clone()
+        };
+        self.save()?;
+        let mut open = self.open.lock().await;
+        if let Some(previous) = open.insert(id.to_string(), target) {
+            let _ = previous.db.close().await;
+        }
+        Ok(moved)
+    }
+
+    /// "Move to database server": copy a file space into a database on a server
+    /// (created if missing and `create_database`), then use that. The file stays.
+    pub async fn move_to_server(
+        &self,
+        id: &str,
+        settings: ServerSettings,
+        password: &str,
+        create_database: bool,
+    ) -> AppResult<Space> {
+        let space = self.get(id)?;
+        if space.path.is_none() {
+            return Err(AppError::Invalid("This space is already on a database server".into()));
+        }
+        if self.first_space_override.is_some() && self.list().first().is_some_and(|s| s.id == id) {
+            return Err(AppError::Invalid("This space uses DATABASE_URL and can't be moved".into()));
+        }
+        let url = settings.url(password)?;
+        self.ensure_server_unused(&settings, Some(id))?;
+        if create_database {
+            server::ensure_database(&url).await?;
+        } else if !server::database_exists(&url).await? {
+            return Err(AppError::Invalid(
+                "That database doesn't exist yet. Tick \"Create the database\" or create it on the server first.".into(),
+            ));
+        }
+
+        save_password(id, password)?;
+        let config = DbConfig { url, max_connections: None };
+        let result = self
+            .move_storage(id, &config, |s| {
+                s.path = None;
+                s.server = Some(settings);
+            })
+            .await;
+        if result.is_err() {
+            delete_password(id);
+        }
+        result
+    }
+
+    /// "Move to a local file": copy a server space into a new SQLite file, then
+    /// use that. The server database stays as it was.
+    pub async fn move_to_file(&self, id: &str, new_path: PathBuf) -> AppResult<Space> {
+        let space = self.get(id)?;
+        if space.server.is_none() {
+            return Err(AppError::Invalid("This space is already a local file; use Move file".into()));
+        }
+        if new_path.exists() {
+            return Err(AppError::Invalid("A file already exists there; choose a new file name".into()));
+        }
+        self.ensure_path_unused(&new_path, Some(id))?;
+        if let Some(dir) = new_path.parent() {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| AppError::Invalid(format!("Cannot create folder {}: {e}", dir.display())))?;
+        }
+
+        let config = DbConfig { url: db::sqlite_url_for(&new_path), max_connections: None };
+        let result = self
+            .move_storage(id, &config, |s| {
+                s.path = Some(new_path.clone());
+                s.server = None;
+            })
+            .await;
+        match result {
+            Ok(space) => {
+                delete_password(id);
+                Ok(space)
+            }
+            Err(e) => {
+                // Don't leave a half-made file behind (the copy is one transaction, but the
+                // file itself was created by connecting).
+                let _ = std::fs::remove_file(&new_path);
+                Err(e)
+            }
+        }
+    }
 }
 
 async fn row_counts(db: &DatabaseConnection) -> AppResult<[u64; 4]> {
@@ -559,6 +668,39 @@ mod tests {
             assert_eq!(docs[0].title, "Keep me");
 
             assert!(matches!(spaces.move_file(&id, target).await, Err(AppError::Invalid(_))), "won't overwrite");
+        });
+    }
+
+    #[test]
+    fn moving_storage_copies_notes_switches_and_keeps_the_original() {
+        tauri::async_runtime::block_on(async {
+            let dir = temp_dir();
+            let spaces = load(&dir);
+            let id = spaces.list()[0].id.clone();
+            let old_path = spaces.list()[0].path.clone().unwrap();
+            let s = spaces.open(&id).await.unwrap();
+            let ws = workspace_id(&s).await;
+            let parent = document_service::create_document(&s.db, s.user_id, ws, "Parent", None).await.unwrap();
+            document_service::create_document(&s.db, s.user_id, ws, "Child", Some(parent.id)).await.unwrap();
+
+            let target = dir.join("copy").join("moved.db");
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            let config = DbConfig { url: db::sqlite_url_for(&target), max_connections: None };
+            let moved = spaces
+                .move_storage(&id, &config, |sp| sp.path = Some(target.clone()))
+                .await
+                .unwrap();
+            assert_eq!(moved.path, Some(target.clone()));
+            assert!(old_path.exists(), "original kept");
+
+            let m = spaces.open(&id).await.unwrap();
+            let docs = document_service::list_documents(&m.db, m.user_id, workspace_id(&m).await).await.unwrap();
+            assert_eq!(docs.len(), 2);
+            assert!(docs.iter().any(|d| d.title == "Child" && d.parent_id == Some(parent.id)), "tree kept");
+
+            // A second move into the same (now non-empty) database is refused.
+            let again = spaces.move_storage(&id, &config, |_| {}).await;
+            assert!(matches!(again, Err(AppError::Invalid(_))));
         });
     }
 
