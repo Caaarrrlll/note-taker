@@ -1,11 +1,14 @@
-# Builds installers and attaches them to a *draft* GitHub release.
+# Builds installers, uploads them to a draft GitHub release, and publishes it
+# once every build has succeeded.
 #
 # To release:
 #   1. Bump "version" in apps/desktop/tauri.conf.json (and package.json / the root Cargo.toml to match)
 #   2. Commit, then tag and push:   git tag v0.2.0 && git push origin v0.2.0
-#   3. Wait for this workflow, review the draft release on GitHub, and publish it.
-#      Installed apps see the update only once it is published (the updater reads
+#   3. That's it: when all builds pass, the `publish` job makes the release public,
+#      and installed apps offer the update (the updater reads
 #      releases/latest/download/latest.json, which skips drafts).
+#
+# To review releases by hand again, delete the `publish` job: releases then stay drafts.
 #
 # Needs the repo secret TAURI_SIGNING_PRIVATE_KEY (the updater signing key).
 #
@@ -109,3 +112,22 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # Publish only after every installer is uploaded, so installed apps never see
+  # a release with missing files. A failed build leaves the draft unpublished.
+  publish:
+    name: publish release
+    needs: [build, image]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release edit "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --draft=false \
+              --latest

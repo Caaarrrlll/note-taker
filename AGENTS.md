@@ -74,7 +74,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 The Tauri CLI is also an npm dev dependency (`npm run tauri ...`), pinned to the same minor version as the Rust `tauri` crate.
 
-**CI/CD:** `.github/workflows/ci.yml` runs on pushes to master and on PRs. `.github/workflows/release.yml` runs on `v*` tags: the tag must equal `version` in `tauri.conf.json`, and it builds signed Windows and Linux installers plus `latest.json` for the updater into a draft release, and pushes the container image. Release steps: `docs/releasing.md`.
+**CI/CD:** `.github/workflows/ci.yml` runs on pushes to master and on PRs. `.github/workflows/release.yml` runs on `v*` tags: the tag must equal `version` in `tauri.conf.json`, and it builds signed Windows and Linux installers plus `latest.json` for the updater into a draft release, pushes the container image, and then publishes the release once every build has passed (`publish` job). Publishing offers the update to every installed app. Release steps: `docs/releasing.md`.
 
 Migrations run automatically on connect. There's no separate migrate step.
 
