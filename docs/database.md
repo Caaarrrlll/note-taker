@@ -1,0 +1,134 @@
+# Database structure
+
+## Where the databases are
+
+There's no single "main" database that holds the others. Every **space** in the desktop app has its **own database** with the same tables. That database is either a SQLite file on the computer or one database on a PostgreSQL/MariaDB server. The web server (`note-server`) uses **one** database for all its accounts.
+
+The space list itself isn't in a database. It's `spaces.json` on each computer, because it has to be read before any database can be opened. Server passwords sit in the OS keychain, not in that file.
+
+```mermaid
+flowchart LR
+    subgraph PC["Desktop app (this computer)"]
+        SJ["spaces.json<br/>name, colour, storage"]
+        KC["OS keychain<br/>server passwords"]
+    end
+
+    subgraph Local["On this computer"]
+        P[("notes.db<br/>Space: Personal")]
+        W[("space-&lt;id&gt;.db<br/>Space: Work")]
+    end
+
+    subgraph Server["Database server (PostgreSQL / MariaDB)"]
+        S[("notes_school<br/>Space: School")]
+        N[("notes<br/>note-server: all web accounts")]
+    end
+
+    NS["note-server<br/>(container)"]
+    BR["Browser"]
+
+    SJ --> P
+    SJ --> W
+    SJ --> S
+    KC -. password .-> S
+    BR -- HTTPS --> NS --> N
+```
+
+Every one of these databases has the same tables, created and upgraded automatically by the same migrations.
+
+## Tables
+
+```mermaid
+erDiagram
+    users ||--o{ workspaces : "owns"
+    users ||--o{ sessions : "signs in with"
+    workspaces ||--o{ documents : "contains"
+    documents ||--o{ documents : "parent of (nested pages)"
+    documents ||--o{ blocks : "made of"
+
+    users {
+        uuid id PK
+        varchar(255) email UK "unique"
+        varchar(255) display_name
+        varchar(255) password_hash "argon2; NULL for the local user"
+        bool is_local "the automatic desktop user"
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    workspaces {
+        uuid id PK
+        varchar(255) name "e.g. My Notes"
+        uuid owner_id FK "users.id, cascade delete"
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    documents {
+        uuid id PK "a page"
+        varchar(255) title "empty = shown as Untitled"
+        uuid workspace_id FK "workspaces.id, cascade delete"
+        uuid parent_id FK "documents.id, NULL = top level; set NULL on delete"
+        bool is_archived "true = in the Trash"
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    blocks {
+        uuid id PK "same id as the editor block"
+        uuid document_id FK "documents.id, cascade delete"
+        int sort_order "position on the page"
+        varchar(64) block_type "paragraph, heading, pageLink, ..."
+        json content "the editor's JSON for the block, incl. nested children"
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    sessions {
+        varchar(64) token_hash PK "SHA-256 of the cookie token"
+        uuid user_id FK "users.id, cascade delete"
+        timestamp created_at
+        timestamp expires_at
+    }
+```
+
+SeaORM also keeps a `seaql_migrations` table with the migrations already applied. It's how a database knows which upgrades it has, and how an older app version notices that a newer one has upgraded the database.
+
+## How the tables are used
+
+- **users**
+  - In the desktop app, each space database has exactly one user: the passwordless local user (`is_local = true`).
+  - On `note-server`, each web account is a user with an argon2 `password_hash`.
+- **workspaces**
+  - The desktop app uses one per space database, called "My Notes", created on first open.
+  - On the server, each account gets its own. Remote spaces (planned) will map one desktop space to one workspace on the server.
+- **documents**
+  - Pages. `parent_id` builds the page tree, so pages can be nested to any depth.
+  - Moving a page to the trash sets `is_archived` on the page and all its nested pages.
+  - "Delete forever" removes the rows. Their blocks go with them through the cascade.
+- **blocks**
+  - Each top-level block of a page is one row, ordered by `sort_order`.
+  - Nested content, such as list children, stays inside that block's `content` JSON.
+  - Saving a page compares the editor's blocks with these rows and writes only the changes.
+- **sessions**
+  - Only used by `note-server` for browser sign-ins.
+  - Only the hash of the token is stored, so a copied database can't be used to take over a session.
+
+## Deleting
+
+| Deleted | Also removed |
+|---|---|
+| a user | their workspaces, sessions, and everything in those workspaces |
+| a workspace | its pages and their blocks |
+| a page (delete forever) | its blocks; nested pages are deleted with it by the app |
+| a parent page row | children's `parent_id` becomes NULL (database rule, as a safety net) |
+
+## Types per database
+
+The same migration creates matching types on each backend:
+
+| Column type | PostgreSQL | MariaDB / MySQL | SQLite |
+|---|---|---|---|
+| `uuid` | `uuid` | `binary(16)` | blob |
+| timestamps | `timestamptz` | `DATETIME(6)` (UTC) | text (UTC) |
+| `json` | `jsonb` | `json` | text |
+| `varchar(n)` | `varchar(n)` | `varchar(n)` | text |
