@@ -28,7 +28,8 @@ The template runs the container as `99:100` (Unraid's `nobody:users`), so files 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DATABASE_URL` | empty (SQLite in `/data/notes.db`) | `postgres://USER:PASSWORD@HOST:5432/DB`, `postgresql://…`, `mariadb://USER:PASSWORD@HOST:3306/DB` or `mysql://…`. The database must exist; the tables are created on start. |
+| `DATABASE_URL` | empty (SQLite in `/data/notes.db`) | `postgres://USER:PASSWORD@HOST:5432/DB`, `postgresql://…`, `mariadb://USER:PASSWORD@HOST:3306/DB` or `mysql://…`. If the database doesn't exist, the server creates it on start (see `CREATE_DATABASE`); the tables are created too. |
+| `CREATE_DATABASE` | `true` | Create the `DATABASE_URL` database when it's missing. Needs a database user with CREATEDB (PostgreSQL) or CREATE (MariaDB) rights; set `false` if you create the database yourself. |
 | `REGISTRATION` | `closed` | `open` lets anyone who can reach the server create an account. |
 | `COOKIE_SECURE` | `true` | Keep `true` behind HTTPS. Set `false` only for plain-HTTP testing. |
 | `SESSION_TTL_DAYS` | `30` | How long a sign-in lasts. |

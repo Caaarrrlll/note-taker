@@ -1,10 +1,13 @@
 //! Spaces: separate sets of notes (e.g. Work, Personal, School), each stored in
-//! its own local SQLite file (ROADMAP Phase 6).
+//! its own local SQLite file or in its own database on a PostgreSQL/MariaDB
+//! server (ROADMAP Phase 6).
 //!
 //! The space list lives in `spaces.json` in the app config dir, because it has
-//! to exist before any database is opened. Each space's database keeps its own
-//! local user and workspace, created on first open. Connections are opened
-//! lazily, one pool per space.
+//! to exist before any database is opened. Server passwords never go in that
+//! file: they live in the OS keychain (Windows Credential Manager, macOS
+//! Keychain, Secret Service). Each space's database keeps its own local user and
+//! workspace, created on first open. Connections are opened lazily, one pool per
+//! space.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -15,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use tauri::async_runtime::Mutex as AsyncMutex;
 use uuid::Uuid;
 
+use note_core::db::server::{self, ServerSettings};
 use note_core::db::{self, DbConfig};
 use note_core::entities::{blocks, documents, users, workspaces};
 use note_core::error::{AppError, AppResult};
@@ -23,6 +27,10 @@ use note_core::services::{auth_service, workspace_service};
 /// File name of the first space, so installs from before spaces keep their notes.
 const LEGACY_DB_FILE: &str = db::DEFAULT_SQLITE_FILE;
 
+/// OS keychain service name for server passwords (one entry per space).
+const KEYCHAIN_SERVICE: &str = "com.caaarrrlll.notetaker";
+
+/// Exactly one of `path` and `server` is set.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Space {
@@ -30,8 +38,52 @@ pub struct Space {
     pub name: String,
     /// `#rrggbb`
     pub color: String,
-    /// The space's SQLite file.
-    pub path: PathBuf,
+    /// Local storage: the space's SQLite file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathBuf>,
+    /// Server storage: where the space's database lives (password in the keychain).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<ServerSettings>,
+}
+
+/// Result of "Test connection".
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerCheck {
+    pub database_exists: bool,
+}
+
+fn keychain_entry(space_id: &str) -> AppResult<keyring::Entry> {
+    keyring::Entry::new(KEYCHAIN_SERVICE, &format!("space:{space_id}"))
+        .map_err(|e| AppError::Internal(format!("OS keychain unavailable: {e}")))
+}
+
+fn save_password(space_id: &str, password: &str) -> AppResult<()> {
+    keychain_entry(space_id)?
+        .set_password(password)
+        .map_err(|e| AppError::Internal(format!("Couldn't save the password in the OS keychain: {e}")))
+}
+
+/// The stored password; empty if none was saved.
+fn load_password(space_id: &str) -> AppResult<String> {
+    match keychain_entry(space_id)?.get_password() {
+        Ok(password) => Ok(password),
+        Err(keyring::Error::NoEntry) => Ok(String::new()),
+        Err(e) => Err(AppError::Internal(format!("Couldn't read the password from the OS keychain: {e}"))),
+    }
+}
+
+fn delete_password(space_id: &str) {
+    if let Ok(entry) = keychain_entry(space_id) {
+        let _ = entry.delete_credential();
+    }
+}
+
+fn same_server(a: &ServerSettings, b: &ServerSettings) -> bool {
+    a.engine == b.engine
+        && a.host.trim().eq_ignore_ascii_case(b.host.trim())
+        && a.port == b.port
+        && a.database == b.database
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -104,7 +156,8 @@ impl Spaces {
                 id: Uuid::new_v4().to_string(),
                 name: "Personal".into(),
                 color: "#3b82f6".into(),
-                path: this.data_dir.join(LEGACY_DB_FILE),
+                path: Some(this.data_dir.join(LEGACY_DB_FILE)),
+                server: None,
             };
             this.list.lock().unwrap_or_else(|e| e.into_inner()).push(personal);
             this.save().map_err(|e| e.to_string())?;
@@ -137,12 +190,17 @@ impl Spaces {
         Ok(())
     }
 
-    fn db_config(&self, space: &Space) -> DbConfig {
+    fn db_config(&self, space: &Space) -> AppResult<DbConfig> {
         let is_first = self.list().first().is_some_and(|s| s.id == space.id);
-        match (&self.first_space_override, is_first) {
-            (Some(config), true) => config.clone(),
-            _ => DbConfig { url: db::sqlite_url_for(&space.path), max_connections: None },
+        if let (Some(config), true) = (&self.first_space_override, is_first) {
+            return Ok(config.clone());
         }
+        let url = match (&space.path, &space.server) {
+            (Some(path), _) => db::sqlite_url_for(path),
+            (None, Some(server)) => server.url(&load_password(&space.id)?)?,
+            (None, None) => return Err(AppError::Internal("Space has no storage".into())),
+        };
+        Ok(DbConfig { url, max_connections: None })
     }
 
     async fn connect(config: &DbConfig, path: Option<&Path>) -> AppResult<OpenSpace> {
@@ -163,7 +221,7 @@ impl Spaces {
             return Ok(space.clone());
         }
         let space = self.get(id)?;
-        let opened = Self::connect(&self.db_config(&space), Some(&space.path)).await?;
+        let opened = Self::connect(&self.db_config(&space)?, space.path.as_deref()).await?;
         open.insert(space.id, opened.clone());
         Ok(opened)
     }
@@ -178,7 +236,7 @@ impl Spaces {
         let taken = self
             .list()
             .iter()
-            .any(|s| Some(s.id.as_str()) != except_id && same_path(&s.path, path));
+            .any(|s| Some(s.id.as_str()) != except_id && s.path.as_deref().is_some_and(|p| same_path(p, path)));
         if taken {
             return Err(AppError::Invalid("Another space already uses that file".into()));
         }
@@ -191,7 +249,7 @@ impl Spaces {
         let id = Uuid::new_v4().to_string();
         let path = path.unwrap_or_else(|| self.data_dir.join(format!("space-{id}.db")));
         self.ensure_path_unused(&path, None)?;
-        let space = Space { id, name: validate_name(name)?, color: validate_color(color)?, path };
+        let space = Space { id, name: validate_name(name)?, color: validate_color(color)?, path: Some(path), server: None };
 
         self.list.lock().unwrap_or_else(|e| e.into_inner()).push(space.clone());
         // Open right away, so a bad location or a file that isn't a notes
@@ -217,15 +275,113 @@ impl Spaces {
         Ok(updated)
     }
 
-    /// Remove a space from the list. Its database file is kept on disk.
+    fn ensure_server_unused(&self, settings: &ServerSettings, except_id: Option<&str>) -> AppResult<()> {
+        let taken = self.list().iter().any(|s| {
+            Some(s.id.as_str()) != except_id && s.server.as_ref().is_some_and(|other| same_server(other, settings))
+        });
+        if taken {
+            return Err(AppError::Invalid("Another space already uses that database".into()));
+        }
+        Ok(())
+    }
+
+    /// Check that the server is reachable with these settings, and whether the
+    /// database exists. An empty `password` with a `space_id` uses that space's
+    /// saved password (the settings form leaves the field empty to keep it).
+    pub async fn test_server(
+        &self,
+        settings: &ServerSettings,
+        password: &str,
+        space_id: Option<&str>,
+    ) -> AppResult<ServerCheck> {
+        let password = match (password.is_empty(), space_id) {
+            (true, Some(id)) => load_password(id)?,
+            _ => password.to_string(),
+        };
+        let database_exists = server::database_exists(&settings.url(&password)?).await?;
+        Ok(ServerCheck { database_exists })
+    }
+
+    /// Create a space whose notes live in a database on a PostgreSQL or MariaDB
+    /// server. With `create_database`, the database is created if it's missing.
+    pub async fn create_server(
+        &self,
+        name: &str,
+        color: &str,
+        settings: ServerSettings,
+        password: &str,
+        create_database: bool,
+    ) -> AppResult<Space> {
+        let url = settings.url(password)?;
+        self.ensure_server_unused(&settings, None)?;
+        let space = Space {
+            id: Uuid::new_v4().to_string(),
+            name: validate_name(name)?,
+            color: validate_color(color)?,
+            path: None,
+            server: Some(settings),
+        };
+
+        if create_database {
+            server::ensure_database(&url).await?;
+        } else if !server::database_exists(&url).await? {
+            return Err(AppError::Invalid(
+                "That database doesn't exist yet. Tick \"Create the database\" or create it on the server first.".into(),
+            ));
+        }
+
+        save_password(&space.id, password)?;
+        self.list.lock().unwrap_or_else(|e| e.into_inner()).push(space.clone());
+        // Open right away: runs the migrations and reports problems now.
+        if let Err(e) = self.open(&space.id).await {
+            self.list.lock().unwrap_or_else(|e| e.into_inner()).retain(|s| s.id != space.id);
+            delete_password(&space.id);
+            return Err(e);
+        }
+        self.save()?;
+        Ok(space)
+    }
+
+    /// Change a server space's connection settings (e.g. a new host or password).
+    /// `password: None` keeps the saved one. The space reconnects on next use.
+    pub async fn update_server(&self, id: &str, settings: ServerSettings, password: Option<&str>) -> AppResult<Space> {
+        let space = self.get(id)?;
+        if space.server.is_none() {
+            return Err(AppError::Invalid("This space is stored in a local file".into()));
+        }
+        let password = match password {
+            Some(p) => p.to_string(),
+            None => load_password(id)?,
+        };
+        settings.url(&password)?;
+        self.ensure_server_unused(&settings, Some(id))?;
+
+        save_password(id, &password)?;
+        let updated = {
+            let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
+            let s = list.iter_mut().find(|s| s.id == id).ok_or(AppError::NotFound("Space"))?;
+            s.server = Some(settings);
+            s.clone()
+        };
+        self.save()?;
+        self.close(id).await;
+        Ok(updated)
+    }
+
+    /// Remove a space from the list. Its data is kept: the SQLite file stays on
+    /// disk, and a server database is left untouched. A saved password is deleted.
     pub async fn remove(&self, id: &str) -> AppResult<()> {
-        self.get(id)?;
+        let space = self.get(id)?;
         if self.list().len() == 1 {
             return Err(AppError::Invalid("You can't remove the only space".into()));
         }
         self.close(id).await;
         self.list.lock().unwrap_or_else(|e| e.into_inner()).retain(|s| s.id != id);
-        self.save()
+        self.save()?;
+        if space.server.is_some() {
+            delete_password(id);
+        }
+        Ok(())
     }
 
     /// Move a space's database to `new_path`: copy it with `VACUUM INTO`, check
@@ -233,6 +389,9 @@ impl Spaces {
     /// is kept until the user deletes it.
     pub async fn move_file(&self, id: &str, new_path: PathBuf) -> AppResult<Space> {
         let space = self.get(id)?;
+        if space.path.is_none() {
+            return Err(AppError::Invalid("This space is stored on a database server, not in a file".into()));
+        }
         if self.first_space_override.is_some() && self.list().first().is_some_and(|s| s.id == id) {
             return Err(AppError::Invalid("This space uses DATABASE_URL and can't be moved".into()));
         }
@@ -266,7 +425,7 @@ impl Spaces {
         let moved = {
             let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
             let s = list.iter_mut().find(|s| s.id == space.id).ok_or(AppError::NotFound("Space"))?;
-            s.path = new_path;
+            s.path = Some(new_path);
             s.clone()
         };
         self.save()?;
@@ -313,7 +472,7 @@ mod tests {
         let list = spaces.list();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].name, "Personal");
-        assert_eq!(list[0].path, dir.join("data").join(LEGACY_DB_FILE));
+        assert_eq!(list[0].path, Some(dir.join("data").join(LEGACY_DB_FILE)));
         assert_eq!(load(&dir).list(), list, "reloading gives the same spaces");
     }
 
@@ -348,7 +507,7 @@ mod tests {
             let dir = temp_dir();
             let spaces = load(&dir);
             let used = spaces.list()[0].path.clone();
-            assert!(matches!(spaces.create("Dup", "#000000", Some(used)).await, Err(AppError::Invalid(_))));
+            assert!(matches!(spaces.create("Dup", "#000000", used).await, Err(AppError::Invalid(_))));
             assert!(matches!(spaces.create("  ", "#000000", None).await, Err(AppError::Invalid(_))));
             assert!(matches!(spaces.create("Bad colour", "blue", None).await, Err(AppError::Invalid(_))));
             assert_eq!(spaces.list().len(), 1, "failed creates leave the list unchanged");
@@ -366,9 +525,10 @@ mod tests {
                 .await
                 .unwrap();
             spaces.remove(&school.id).await.unwrap();
-            assert!(school.path.exists(), "removing a space keeps its file");
+            let school_path = school.path.clone().unwrap();
+            assert!(school_path.exists(), "removing a space keeps its file");
 
-            let again = spaces.create("School again", "#22c55e", Some(school.path.clone())).await.unwrap();
+            let again = spaces.create("School again", "#22c55e", Some(school_path)).await.unwrap();
             let a = spaces.open(&again.id).await.unwrap();
             let docs = document_service::list_documents(&a.db, a.user_id, workspace_id(&a).await).await.unwrap();
             assert_eq!(docs[0].title, "Lecture 1");
@@ -381,7 +541,7 @@ mod tests {
             let dir = temp_dir();
             let spaces = load(&dir);
             let id = spaces.list()[0].id.clone();
-            let old_path = spaces.list()[0].path.clone();
+            let old_path = spaces.list()[0].path.clone().unwrap();
             let s = spaces.open(&id).await.unwrap();
             document_service::create_document(&s.db, s.user_id, workspace_id(&s).await, "Keep me", None)
                 .await
@@ -389,11 +549,11 @@ mod tests {
 
             let target = dir.join("moved").join("personal.db");
             let moved = spaces.move_file(&id, target.clone()).await.unwrap();
-            assert_eq!(moved.path, target);
+            assert_eq!(moved.path, Some(target.clone()));
             assert!(old_path.exists(), "old file is kept");
 
             let reloaded = load(&dir);
-            assert_eq!(reloaded.list()[0].path, target);
+            assert_eq!(reloaded.list()[0].path, Some(target.clone()));
             let m = reloaded.open(&id).await.unwrap();
             let docs = document_service::list_documents(&m.db, m.user_id, workspace_id(&m).await).await.unwrap();
             assert_eq!(docs[0].title, "Keep me");

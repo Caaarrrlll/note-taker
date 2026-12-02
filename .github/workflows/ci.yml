@@ -68,12 +68,12 @@ jobs:
           - db: mysql
             image: mysql:8.4
             port: 3306
-            url: mysql://note_taker:note_taker@127.0.0.1:3306/note_taker
+            url: mysql://root:root@127.0.0.1:3306/note_taker
             health: mysqladmin ping -h 127.0.0.1 -uroot -proot
           - db: mariadb
             image: mariadb:11.4
             port: 3306
-            url: mariadb://note_taker:note_taker@127.0.0.1:3306/note_taker
+            url: mariadb://root:root@127.0.0.1:3306/note_taker
             health: healthcheck.sh --connect --innodb_initialized
     services:
       db:

@@ -11,6 +11,7 @@ use std::path::Path;
 use crate::db::migrations::Migrator;
 
 pub mod migrations;
+pub mod server;
 
 /// File name of the default local SQLite database inside the app data dir.
 pub const DEFAULT_SQLITE_FILE: &str = "notes.db";
@@ -81,6 +82,11 @@ pub async fn connect(config: &DbConfig) -> Result<DatabaseConnection, DbErr> {
         opts.max_connections(1).min_connections(1);
     } else if let Some(n) = config.max_connections {
         opts.max_connections(n);
+    }
+    if !config.url.starts_with("sqlite") {
+        // An unreachable server should fail fast, not hang the UI for sqlx's default 30 s.
+        opts.connect_timeout(std::time::Duration::from_secs(10))
+            .acquire_timeout(std::time::Duration::from_secs(10));
     }
 
     let conn = Database::connect(opts).await?;
