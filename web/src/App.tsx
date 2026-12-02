@@ -108,7 +108,7 @@ function Spaces({ account, onCheckForUpdates }: SpacesProps) {
       <SpaceView
         // Remount per space: pending saves flush, then the new space loads.
         // The path is part of the key so a moved file reconnects cleanly.
-        key={`${active.id}:${active.path}`}
+        key={`${active.id}:${active.path ?? JSON.stringify(active.server)}`}
         space={active}
         spaceMenu={{
           spaces,

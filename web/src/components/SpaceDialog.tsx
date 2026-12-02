@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { open as openFileDialog, save as saveFileDialog } from "@tauri-apps/plugin-dialog";
 
-import { errorMessage, spacesApi, type Space } from "../api";
+import { errorMessage, spacesApi, type ServerSettings, type Space } from "../api";
+import { DEFAULT_PORTS, ServerFields, suggestDatabaseName } from "./ServerFields";
 
 export const SPACE_COLORS = ["#3b82f6", "#ef4444", "#22c55e", "#f59e0b", "#a855f7", "#ec4899", "#14b8a6", "#64748b"];
 
@@ -11,6 +12,8 @@ const DB_FILTERS = [{ name: "Notes database", extensions: ["db", "sqlite"] }];
 const CLOUD_FOLDER = /onedrive|dropbox|google ?drive|icloud/i;
 
 type Location = { kind: "default" } | { kind: "new" | "existing"; path: string };
+type StorageKind = "file" | "server";
+type ConnectionTest = { kind: "idle" } | { kind: "testing" } | { kind: "ok"; databaseExists: boolean } | { kind: "failed"; message: string };
 
 interface SpaceDialogProps {
   /** The space being edited; omit to create a new one. */
@@ -21,14 +24,27 @@ interface SpaceDialogProps {
   onClose: () => void;
 }
 
-/** Create a space, or edit one: name, colour, file location, remove. */
+const sameSettings = (a: ServerSettings, b: ServerSettings) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Create a space, or edit one: name, colour, storage (local file or database server), remove. */
 export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: SpaceDialogProps) {
   const [name, setName] = useState(space?.name ?? "");
   const [color, setColor] = useState(space?.color ?? SPACE_COLORS[1]);
+  const [storage, setStorage] = useState<StorageKind>(space?.server ? "server" : "file");
   const [location, setLocation] = useState<Location>({ kind: "default" });
+  const [server, setServer] = useState<ServerSettings>(
+    space?.server ?? { engine: "postgres", host: "", port: DEFAULT_PORTS.postgres, database: "", username: "" },
+  );
+  const [databaseTouched, setDatabaseTouched] = useState(Boolean(space?.server));
+  const [password, setPassword] = useState("");
+  const [createDatabase, setCreateDatabase] = useState(true);
+  const [test, setTest] = useState<ConnectionTest>({ kind: "idle" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+
+  const isServerSpace = Boolean(space?.server);
+  const passwordSaved = isServerSpace;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -37,6 +53,18 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [busy, onClose]);
+
+  // New server space: suggest a database name from the space name until the user edits it.
+  const changeName = (value: string) => {
+    setName(value);
+    if (!space && !databaseTouched) setServer((s) => ({ ...s, database: suggestDatabaseName(value) }));
+  };
+
+  const changeServer = (next: ServerSettings) => {
+    if (next.database !== server.database) setDatabaseTouched(true);
+    setServer(next);
+    setTest({ kind: "idle" });
+  };
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -69,29 +97,40 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
       if (path) onSaved(await spacesApi.moveFile(space.id, path));
     });
 
+  const testConnection = async () => {
+    setTest({ kind: "testing" });
+    try {
+      const result = await spacesApi.testServer(server, password, isServerSpace ? space!.id : null);
+      setTest({ kind: "ok", databaseExists: result.databaseExists });
+    } catch (e) {
+      setTest({ kind: "failed", message: errorMessage(e) });
+    }
+  };
+
   const submit = () =>
     run(async () => {
       if (space) {
-        onSaved(await spacesApi.update(space.id, name, color));
+        let saved = await spacesApi.update(space.id, name, color);
+        if (isServerSpace && (!sameSettings(server, space.server!) || password)) {
+          saved = await spacesApi.updateServer(space.id, server, password || null);
+        }
+        onSaved(saved);
         onClose();
+      } else if (storage === "server") {
+        onSaved(await spacesApi.createServer(name, color, server, password, createDatabase));
       } else {
         onSaved(await spacesApi.create(name, color, location.kind === "default" ? null : location.path));
       }
     });
 
   const shownPath = space ? space.path : location.kind === "default" ? null : location.path;
+  const title = space ? "Space settings" : "New space";
 
   return (
     <div className="overlay" onMouseDown={() => !busy && onClose()}>
-      <section
-        className="dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={space ? "Space settings" : "New space"}
-        onMouseDown={(e) => e.stopPropagation()}
-      >
+      <section className="dialog" role="dialog" aria-modal="true" aria-label={title} onMouseDown={(e) => e.stopPropagation()}>
         <header className="dialog-header">
-          <h2>{space ? "Space settings" : "New space"}</h2>
+          <h2>{title}</h2>
           <button className="icon-button" onClick={onClose} disabled={busy} aria-label="Close">
             ×
           </button>
@@ -111,7 +150,7 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
               value={name}
               maxLength={100}
               placeholder="Work, Personal, School…"
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => changeName(e.target.value)}
             />
           </label>
 
@@ -133,47 +172,118 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
           </fieldset>
 
           <fieldset className="field">
-            <legend>Stored in (local file)</legend>
-            {space ? (
-              <div className="row">
-                <button type="button" className="secondary-button" disabled={busy} onClick={moveFile}>
-                  Move file…
+            <legend>Stored in</legend>
+            {!space && (
+              <div className="segmented" role="radiogroup" aria-label="Storage">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={storage === "file"}
+                  className={storage === "file" ? "selected" : ""}
+                  onClick={() => setStorage("file")}
+                >
+                  This computer
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={storage === "server"}
+                  className={storage === "server" ? "selected" : ""}
+                  onClick={() => setStorage("server")}
+                >
+                  Database server
                 </button>
               </div>
+            )}
+
+            {storage === "file" ? (
+              <>
+                {space ? (
+                  <div className="row">
+                    <button type="button" className="secondary-button" disabled={busy} onClick={moveFile}>
+                      Move file…
+                    </button>
+                  </div>
+                ) : (
+                  <div className="row">
+                    <button
+                      type="button"
+                      className={`secondary-button${location.kind === "default" ? " selected" : ""}`}
+                      onClick={() => setLocation({ kind: "default" })}
+                    >
+                      App folder
+                    </button>
+                    <button
+                      type="button"
+                      className={`secondary-button${location.kind === "new" ? " selected" : ""}`}
+                      onClick={pickNewFile}
+                    >
+                      New file…
+                    </button>
+                    <button
+                      type="button"
+                      className={`secondary-button${location.kind === "existing" ? " selected" : ""}`}
+                      onClick={pickExistingFile}
+                    >
+                      Open existing…
+                    </button>
+                  </div>
+                )}
+                <p className="path">{shownPath ?? "The app's data folder (default)"}</p>
+                {shownPath && CLOUD_FOLDER.test(shownPath) && (
+                  <p className="warning">
+                    This looks like a cloud-synced folder. Don't open this space from two computers at the same
+                    time: the file can get corrupted.
+                  </p>
+                )}
+                {space && (
+                  <p className="hint">Moving copies the file, checks the copy, then switches. The old file is kept.</p>
+                )}
+              </>
             ) : (
-              <div className="row">
-                <button
-                  type="button"
-                  className={`secondary-button${location.kind === "default" ? " selected" : ""}`}
-                  onClick={() => setLocation({ kind: "default" })}
-                >
-                  App folder
-                </button>
-                <button
-                  type="button"
-                  className={`secondary-button${location.kind === "new" ? " selected" : ""}`}
-                  onClick={pickNewFile}
-                >
-                  New file…
-                </button>
-                <button
-                  type="button"
-                  className={`secondary-button${location.kind === "existing" ? " selected" : ""}`}
-                  onClick={pickExistingFile}
-                >
-                  Open existing…
-                </button>
-              </div>
-            )}
-            <p className="path">{shownPath ?? "The app's data folder (default)"}</p>
-            {shownPath && CLOUD_FOLDER.test(shownPath) && (
-              <p className="warning">
-                This looks like a cloud-synced folder. Don't open this space from two computers at the same
-                time: the file can get corrupted.
-              </p>
-            )}
-            {space && (
-              <p className="hint">Moving copies the file, checks the copy, then switches. The old file is kept.</p>
+              <>
+                <ServerFields
+                  settings={server}
+                  onChange={changeServer}
+                  password={password}
+                  onPasswordChange={(p) => {
+                    setPassword(p);
+                    setTest({ kind: "idle" });
+                  }}
+                  passwordSaved={passwordSaved}
+                />
+                <div className="row">
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={busy || test.kind === "testing"}
+                    onClick={testConnection}
+                  >
+                    {test.kind === "testing" ? "Testing…" : "Test connection"}
+                  </button>
+                  {test.kind === "ok" && (
+                    <span className="test-ok" role="status">
+                      {test.databaseExists ? "Connected; the database exists." : "Connected; the database doesn't exist yet."}
+                    </span>
+                  )}
+                </div>
+                {test.kind === "failed" && (
+                  <p className="form-error" role="alert">
+                    {test.message}
+                  </p>
+                )}
+                {!space && (
+                  <label className="checkbox">
+                    <input type="checkbox" checked={createDatabase} onChange={(e) => setCreateDatabase(e.target.checked)} />
+                    Create the database if it doesn't exist
+                  </label>
+                )}
+                {space && (
+                  <p className="hint">
+                    Changing these points the space at a different server or database. Notes are not copied.
+                  </p>
+                )}
+              </>
             )}
           </fieldset>
 
@@ -216,11 +326,14 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
               Cancel
             </button>
             <button type="submit" className="primary-button" disabled={busy || !name.trim()}>
-              {space ? "Save" : "Create space"}
+              {busy ? "Working…" : space ? "Save" : "Create space"}
             </button>
           </footer>
           {space && confirmRemove && (
-            <p className="hint">The space disappears from the list. Its file stays on disk and can be opened again.</p>
+            <p className="hint">
+              The space disappears from the list. Its data stays where it is (the file on disk, or the database on the
+              server) and can be opened again.
+            </p>
           )}
         </form>
       </section>

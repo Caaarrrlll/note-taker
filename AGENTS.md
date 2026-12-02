@@ -29,12 +29,13 @@ crates/note-core/        Core library: everything that touches the database (no 
   src/entities/          SeaORM entity models (users, workspaces, documents, blocks)
   src/db/mod.rs          DbConfig (env + SQLite fallback) and connect() (also runs migrations)
   src/db/migrations/     SeaORM migrations, named mYYYYMMDD_NNNNNN_description.rs
+  src/db/server.rs       Server URLs, "test connection", create-database-if-missing (the only place with backend-specific SQL for this)
 crates/note-server/      Web server (axum): POST /api/<command> mirrors the Tauri commands; /api/auth/*; serves web/dist
   src/lib.rs             Router, auth (cookie sessions, CSRF header, login rate limit), command dispatch
   src/tests.rs           HTTP integration tests
 apps/desktop/            Desktop app (Tauri shell), depends on note-core
   src/lib.rs             App entry: .env, DB connect, local-user sign-in, app.manage(...), commands
-  src/spaces.rs          Spaces: spaces.json + one lazily opened SQLite pool (and local user) per space
+  src/spaces.rs          Spaces: spaces.json + one lazily opened pool (and local user) per space; a space is a SQLite file or a PostgreSQL/MariaDB database (password in the OS keychain via `keyring`)
   src/commands/          #[tauri::command] fns: State<Spaces> + space_id; space_commands.rs manages spaces
   tauri.conf.json        Tauri config (frontendDist = ../../web/dist)
   capabilities/          Tauri v2 permission sets

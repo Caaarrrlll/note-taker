@@ -86,13 +86,24 @@ export function errorMessage(e: unknown): string {
   return String(e);
 }
 
+export interface ServerSettings {
+  engine: "postgres" | "mariadb";
+  host: string;
+  port: number;
+  database: string;
+  username: string;
+}
+
+/** A space is stored either in a local SQLite file (`path`) or on a database server (`server`). */
 export interface Space {
   id: string;
   name: string;
   /** `#rrggbb` */
   color: string;
-  /** The space's SQLite file. */
-  path: string;
+  /** Local storage: the space's SQLite file. */
+  path?: string | null;
+  /** Server storage (the password lives in the OS keychain). */
+  server?: ServerSettings | null;
 }
 
 /** On the web, the signed-in account is the one and only space. */
@@ -108,6 +119,16 @@ export const spacesApi = {
   remove: (id: string) => invoke<void>("remove_space", { id }),
   /** Copies the file to `path`, verifies it and switches to it; the old file is kept. */
   moveFile: (id: string, path: string) => invoke<Space>("move_space_file", { id, path }),
+
+  /** Reachable with these settings? An empty password with `spaceId` uses that space's saved one. */
+  testServer: (settings: ServerSettings, password: string, spaceId: string | null) =>
+    invoke<{ databaseExists: boolean }>("test_server_connection", { settings, password, spaceId }),
+  /** A space stored on a PostgreSQL/MariaDB server; `createDatabase` creates the database if missing. */
+  createServer: (name: string, color: string, settings: ServerSettings, password: string, createDatabase: boolean) =>
+    invoke<Space>("create_server_space", { name, color, settings, password, createDatabase }),
+  /** New connection settings; `password: null` keeps the saved one. */
+  updateServer: (id: string, settings: ServerSettings, password: string | null) =>
+    invoke<Space>("update_server_space", { id, settings, password }),
 };
 
 /** All note commands, bound to one space. */

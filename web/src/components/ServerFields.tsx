@@ -1,0 +1,163 @@
+import { useId, useState } from "react";
+
+import type { ServerSettings } from "../api";
+
+export const DEFAULT_PORTS: Record<ServerSettings["engine"], number> = { postgres: 5432, mariadb: 3306 };
+
+/** A database name derived from the space name: `notes_work`, `notes_my_school`, ... */
+export function suggestDatabaseName(spaceName: string): string {
+  const slug = spaceName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 50);
+  return slug ? `notes_${slug}` : "notes";
+}
+
+/** Password field with a show/hide toggle. */
+export function PasswordInput({
+  value,
+  onChange,
+  placeholder,
+  autoComplete = "new-password",
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  autoComplete?: string;
+}) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <span className="password-input">
+      <input
+        type={visible ? "text" : "password"}
+        value={value}
+        placeholder={placeholder}
+        autoComplete={autoComplete}
+        spellCheck={false}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <button
+        type="button"
+        className="icon-button"
+        aria-label={visible ? "Hide password" : "Show password"}
+        aria-pressed={visible}
+        title={visible ? "Hide password" : "Show password"}
+        onClick={() => setVisible((v) => !v)}
+      >
+        {visible ? <EyeOffIcon /> : <EyeIcon />}
+      </button>
+    </span>
+  );
+}
+
+interface ServerFieldsProps {
+  settings: ServerSettings;
+  onChange: (settings: ServerSettings) => void;
+  password: string;
+  onPasswordChange: (password: string) => void;
+  /** Editing an existing space: an empty password keeps the saved one. */
+  passwordSaved: boolean;
+}
+
+/** Engine, host, port, database, user and password of a database server. */
+export function ServerFields({ settings, onChange, password, onPasswordChange, passwordSaved }: ServerFieldsProps) {
+  const id = useId();
+  const set = <K extends keyof ServerSettings>(key: K, value: ServerSettings[K]) => onChange({ ...settings, [key]: value });
+
+  const changeEngine = (engine: ServerSettings["engine"]) => {
+    // Follow the engine's default port unless a custom port was typed.
+    const port = settings.port === DEFAULT_PORTS[settings.engine] ? DEFAULT_PORTS[engine] : settings.port;
+    onChange({ ...settings, engine, port });
+  };
+
+  return (
+    <div className="server-fields">
+      <label className="field" htmlFor={`${id}-engine`}>
+        <span>Server type</span>
+        <select
+          id={`${id}-engine`}
+          value={settings.engine}
+          onChange={(e) => changeEngine(e.target.value as ServerSettings["engine"])}
+        >
+          <option value="postgres">PostgreSQL</option>
+          <option value="mariadb">MariaDB / MySQL</option>
+        </select>
+      </label>
+
+      <div className="field-row">
+        <label className="field grow">
+          <span>Host</span>
+          <input
+            value={settings.host}
+            placeholder="<server-ip> or hostname"
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => set("host", e.target.value)}
+          />
+        </label>
+        <label className="field port">
+          <span>Port</span>
+          <input
+            type="number"
+            min={1}
+            max={65535}
+            value={settings.port || ""}
+            onChange={(e) => set("port", Number(e.target.value) || 0)}
+          />
+        </label>
+      </div>
+
+      <label className="field">
+        <span>Database name</span>
+        <input
+          value={settings.database}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(e) => set("database", e.target.value)}
+        />
+      </label>
+
+      <div className="field-row">
+        <label className="field grow">
+          <span>User</span>
+          <input
+            value={settings.username}
+            spellCheck={false}
+            autoComplete="username"
+            onChange={(e) => set("username", e.target.value)}
+          />
+        </label>
+        <label className="field grow">
+          <span>Password</span>
+          <PasswordInput
+            value={password}
+            onChange={onPasswordChange}
+            placeholder={passwordSaved ? "Saved; type to change" : ""}
+          />
+        </label>
+      </div>
+      <p className="hint">The password is kept in your system's keychain, not in the app's settings file.</p>
+    </div>
+  );
+}
+
+const iconProps = { width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.5 };
+
+function EyeIcon() {
+  return (
+    <svg {...iconProps} aria-hidden="true">
+      <path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z" strokeLinejoin="round" />
+      <circle cx="8" cy="8" r="2" />
+    </svg>
+  );
+}
+
+function EyeOffIcon() {
+  return (
+    <svg {...iconProps} aria-hidden="true">
+      <path d="M2 2l12 12M6.6 3.7A6.9 6.9 0 0 1 8 3.5c4.1 0 6.5 4.5 6.5 4.5a11 11 0 0 1-1.9 2.4M10.1 11.9A6 6 0 0 1 8 12.5C3.9 12.5 1.5 8 1.5 8a11 11 0 0 1 2.4-2.8" strokeLinecap="round" />
+      <path d="M6.6 6.6a2 2 0 0 0 2.8 2.8" strokeLinecap="round" />
+    </svg>
+  );
+}

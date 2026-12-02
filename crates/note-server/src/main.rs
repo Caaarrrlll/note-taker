@@ -3,6 +3,7 @@
 //! Configuration (environment variables):
 //!   DATA_DIR             folder for the default SQLite database   (default: ./data)
 //!   DATABASE_URL         postgres://, mariadb://, mysql:// or sqlite:// (default: SQLite in DATA_DIR)
+//!   CREATE_DATABASE      create the DATABASE_URL database if missing (default: true)
 //!   PORT                 HTTP port                                 (default: 8080)
 //!   WEB_DIR              built frontend to serve                   (default: ./web/dist)
 //!   REGISTRATION         `closed` or `open`                        (default: closed)
@@ -71,6 +72,17 @@ async fn run() -> Result<(), String> {
 
     let db_config = DbConfig::from_env(&data_dir)?;
     let backend = db::backend_name(&db_config.url);
+
+    // A database server (not SQLite): create the notes database on first start.
+    let is_server_url = !db_config.url.starts_with("sqlite");
+    if is_server_url && !env_or("CREATE_DATABASE", "true").eq_ignore_ascii_case("false") {
+        let created = db::server::ensure_database(&db_config.url)
+            .await
+            .map_err(|e| e.to_string())?;
+        if created {
+            println!("note-server: created the database on the {backend} server");
+        }
+    }
     let conn = db::connect(&db_config)
         .await
         .map_err(|e| format!("Cannot connect to the {backend} database: {e}"))?;

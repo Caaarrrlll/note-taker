@@ -29,9 +29,15 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
 
   const reportError = useCallback((e: unknown) => setError(errorMessage(e)), []);
 
+  // A failed first load (e.g. the database server is unreachable) shows Retry.
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
   // Initial load: the space's workspace and its pages.
   useEffect(() => {
     (async () => {
+      setLoading(true);
+      setLoadError(null);
       try {
         const [ws] = await api.listWorkspaces();
         if (!ws) throw new Error("No workspace found");
@@ -41,12 +47,12 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
         const last = storage.get(lastPageKey(space.id));
         setSelectedId(list.find((d) => d.id === last)?.id ?? list[0]?.id ?? null);
       } catch (e) {
-        reportError(e);
+        setLoadError(errorMessage(e));
       } finally {
         setLoading(false);
       }
     })();
-  }, [api, space.id, reportError]);
+  }, [api, space.id, attempt]);
 
   useEffect(() => {
     if (selectedId) storage.set(lastPageKey(space.id), selectedId);
@@ -148,7 +154,17 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
               </button>
             </div>
           )}
-          {loading ? null : selected ? (
+          {loading ? null : loadError ? (
+            <div className="empty-state" role="alert">
+              <p>
+                Couldn't open <strong>{space.name}</strong>.
+              </p>
+              <p className="load-error">{loadError}</p>
+              <button className="primary-button" onClick={() => setAttempt((n) => n + 1)}>
+                Retry
+              </button>
+            </div>
+          ) : selected ? (
             <PageView key={selected.id} doc={selected} onTitleChange={setTitle} onError={reportError} />
           ) : (
             <div className="empty-state">

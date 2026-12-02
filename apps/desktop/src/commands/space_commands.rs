@@ -2,8 +2,9 @@ use std::path::PathBuf;
 
 use tauri::State;
 
+use note_core::db::server::ServerSettings;
 use note_core::error::AppResult;
-use crate::spaces::{Space, Spaces};
+use crate::spaces::{ServerCheck, Space, Spaces};
 
 #[tauri::command]
 pub fn list_spaces(spaces: State<'_, Spaces>) -> Vec<Space> {
@@ -37,4 +38,42 @@ pub async fn remove_space(spaces: State<'_, Spaces>, id: String) -> AppResult<()
 #[tauri::command]
 pub async fn move_space_file(spaces: State<'_, Spaces>, id: String, path: String) -> AppResult<Space> {
     spaces.move_file(&id, PathBuf::from(path)).await
+}
+
+/// "Test connection": is the server reachable with these settings, and does
+/// the database exist? An empty `password` with `spaceId` uses that space's
+/// saved password.
+#[tauri::command]
+pub async fn test_server_connection(
+    spaces: State<'_, Spaces>,
+    settings: ServerSettings,
+    password: String,
+    space_id: Option<String>,
+) -> AppResult<ServerCheck> {
+    spaces.test_server(&settings, &password, space_id.as_deref()).await
+}
+
+/// A space stored in a PostgreSQL/MariaDB database. With `createDatabase`,
+/// the database is created on the server if it's missing.
+#[tauri::command]
+pub async fn create_server_space(
+    spaces: State<'_, Spaces>,
+    name: String,
+    color: String,
+    settings: ServerSettings,
+    password: String,
+    create_database: bool,
+) -> AppResult<Space> {
+    spaces.create_server(&name, &color, settings, &password, create_database).await
+}
+
+/// Change a server space's connection settings; `password: null` keeps the saved one.
+#[tauri::command]
+pub async fn update_server_space(
+    spaces: State<'_, Spaces>,
+    id: String,
+    settings: ServerSettings,
+    password: Option<String>,
+) -> AppResult<Space> {
+    spaces.update_server(&id, settings, password.as_deref()).await
 }

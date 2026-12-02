@@ -143,7 +143,7 @@ Typical setup: a **Work** space in a local SQLite file on the work laptop (work 
 _Status: local SQLite spaces work (switcher, new/settings/remove, choose or move the file). Remote and direct-DB spaces, keychain secrets and "test connection" come with Phase 7._
 
 - [x] Space list in a local config file (`spaces.json` in the app config dir): ID, name, colour/icon, storage kind (D11: `sqlite` with a file path, `remote` with a server URL, or a direct DB URL for development), last-opened page
-- [ ] Secrets in the OS keychain (Windows Credential Manager / Secret Service / macOS Keychain), not in `spaces.json`: the device token of a `remote` space, or the password of a direct DB connection
+- [~] Secrets in the OS keychain (Windows Credential Manager / Secret Service / macOS Keychain), not in `spaces.json`: the device token of a `remote` space, or the password of a direct DB connection _(done for database-server spaces: password per space in the keychain via `keyring`; device tokens come with remote spaces)_
 - [x] First run: one "Personal" space on the default local SQLite file. Existing installs migrate to that space without moving data.
 - [x] `DATABASE_URL` keeps working as a dev/CI override for the default space
 
@@ -152,15 +152,22 @@ _Status: local SQLite spaces work (switcher, new/settings/remove, choose or move
 - [ ] `remote` spaces hold an HTTP client instead of a pool. Each command is forwarded to the server's matching JSON endpoint (Phase 7, D7) with the device token; the server runs the same services. Needs Phase 7 first.
 - [x] Commands take a `space_id`; services stay unchanged (they already take a connection and `user_id`)
 - [x] Each space's database keeps its own local user and workspace, created on first connect, as today
-- [ ] "Test connection" command for the settings screen
+- [x] "Test connection" command for the settings screen _(`test_server_connection`: TCP check with a precise reason, then login and "does the database exist")_
 - [x] Tests: two spaces on different SQLite files stay isolated
 
 **Frontend**
 - [x] Space switcher at the top of the sidebar (name + colour), with keyboard shortcut
-- [~] Space settings: rename, colour, storage (local file, or remote: server URL + sign in to get a device token; the direct DB form only in a developer section), test connection, remove space (data is never deleted by removing a space)
+- [~] Space settings: rename, colour, storage (local file, or remote: server URL + sign in to get a device token; the direct DB form only in a developer section), test connection, remove space (data is never deleted by removing a space) _(database-server form done: engine, host, port, database, user, password with show/hide toggle, test connection, create database; remote sign-in still to do)_
 - [x] Local SQLite location per space: pick where the space's database file lives (file picker via the Tauri dialog plugin). Options: create a new file in a chosen folder, open an existing `notes.db`, or move the current file to a new folder (copy, verify, switch; the old file is kept until the user deletes it). The path is stored in `spaces.json`; default stays `<app_data_dir>/<space>.db`. Warn when the folder is cloud-synced (OneDrive, Dropbox, Google Drive): opening the same file from two machines at once can corrupt it.
-- [ ] Clear status when a server space is unreachable (with retry), without blocking the other spaces
+- [x] Clear status when a server space is unreachable (with retry), without blocking the other spaces _(the space shows "Couldn't open" with the reason and Retry; other spaces are unaffected; 10 s connect timeout)_
 - [x] Remember the last open page per space
+
+**Database-server spaces** (direct PostgreSQL / MariaDB, for a server on your own network)
+- [x] Storage choice in "New space": **This computer** (SQLite file) or **Database server**
+- [x] Server settings: engine, host, port, database name (suggested from the space name), user, password with a show/hide toggle; the password goes to the OS keychain, never `spaces.json`
+- [x] "Create the database if it doesn't exist" (`note_core::db::server::ensure_database`; the user needs CREATEDB / CREATE rights). The database name is validated strictly because it goes into `CREATE DATABASE`.
+- [x] Edit a server space's connection later (new host or password); an empty password keeps the saved one
+- [x] `note-server` creates its own database on start too (`CREATE_DATABASE`, default on)
 
 **Moving a space between storages**
 - [ ] "Move to server" / "Move to local file" in space settings, using the Phase 2 transfer tool's library code

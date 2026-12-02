@@ -462,6 +462,61 @@ async fn a_database_from_a_newer_version_gets_a_clear_error() {
 }
 
 #[test]
+fn server_urls_escape_credentials_and_validate_names() {
+    use crate::db::server::{validate_database_name, Engine, ServerSettings};
+    let settings = ServerSettings {
+        engine: Engine::Postgres,
+        host: "db.example.org".into(),
+        port: 5432,
+        database: "notes_work".into(),
+        username: "notes@app".into(),
+    };
+    let url = settings.url("p@ss:/word#1").unwrap();
+    let parsed = url::Url::parse(&url).unwrap();
+    assert_eq!(parsed.scheme(), "postgres");
+    assert_eq!(parsed.path(), "/notes_work");
+    assert_eq!(parsed.username(), "notes%40app");
+    assert_eq!(parsed.password(), Some("p%40ss%3A%2Fword%231"), "password is percent-encoded");
+
+    let maria = ServerSettings { engine: Engine::Mariadb, port: 3306, ..settings.clone() };
+    assert!(maria.url("x").unwrap().starts_with("mariadb://"));
+
+    for bad in ["", "1notes", "notes-work", "notes; DROP", "a\"b", &"x".repeat(64)] {
+        assert!(validate_database_name(bad).is_err(), "{bad:?} must be rejected");
+    }
+    assert!(validate_database_name("Notes_2").is_ok());
+    assert!(ServerSettings { host: "bad host".into(), ..settings.clone() }.validate().is_err());
+    assert!(ServerSettings { username: " ".into(), ..settings }.validate().is_err());
+}
+
+/// Creating a database on a real server. Runs when TEST_DATABASE_URL points at
+/// PostgreSQL or MariaDB/MySQL with a user allowed to create databases.
+#[tokio::test]
+async fn ensure_database_creates_a_missing_database_once() {
+    let Ok(base) = std::env::var("TEST_DATABASE_URL") else { return };
+    if base.starts_with("sqlite") {
+        return;
+    }
+    let mut url = url::Url::parse(&base).unwrap();
+    let name = format!("nt_test_{}", Uuid::new_v4().simple());
+    url.set_path(&format!("/{name}"));
+    let url = url.to_string();
+
+    assert!(!db::server::database_exists(&url).await.unwrap());
+    assert!(db::server::ensure_database(&url).await.unwrap(), "created");
+    assert!(!db::server::ensure_database(&url).await.unwrap(), "second call finds it");
+    assert!(db::server::database_exists(&url).await.unwrap());
+
+    // The new database is usable: migrations run and notes can be stored.
+    let conn = db::connect(&DbConfig { url: url.clone(), max_connections: Some(1) }).await.unwrap();
+    let user = ensure_local_user(&conn).await.unwrap();
+    ensure_default_workspace(&conn, user.id).await.unwrap();
+    conn.close().await.unwrap();
+
+    db::server::drop_database(&url).await.unwrap();
+}
+
+#[test]
 fn mariadb_urls_use_the_mysql_driver() {
     assert_eq!(db::driver_url("mariadb://u:p@host:3306/notes"), "mysql://u:p@host:3306/notes");
     assert_eq!(db::driver_url("mysql://u:p@host:3306/notes"), "mysql://u:p@host:3306/notes");

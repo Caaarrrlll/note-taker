@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 chrono.workspace = true
 dotenvy = "0.15"
+keyring = "4.2"
 note-core = { path = "../../crates/note-core" }
 rfd = { version = "0.16", default-features = false, features = ["common-controls-v6"] }
 sea-orm.workspace = true
