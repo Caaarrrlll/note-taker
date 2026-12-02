@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { open as openFileDialog, save as saveFileDialog } from "@tauri-apps/plugin-dialog";
 
 import { errorMessage, spacesApi, type ServerSettings, type Space } from "../api";
-import { DEFAULT_PORTS, ServerFields, suggestDatabaseName } from "./ServerFields";
+import { databaseNameProblem, DEFAULT_PORTS, ServerFields } from "./ServerFields";
 
 export const SPACE_COLORS = ["#3b82f6", "#ef4444", "#22c55e", "#f59e0b", "#a855f7", "#ec4899", "#14b8a6", "#64748b"];
 
@@ -35,7 +35,6 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
   const [server, setServer] = useState<ServerSettings>(
     space?.server ?? { engine: "postgres", host: "", port: DEFAULT_PORTS.postgres, database: "", username: "" },
   );
-  const [databaseTouched, setDatabaseTouched] = useState(Boolean(space?.server));
   const [password, setPassword] = useState("");
   const [createDatabase, setCreateDatabase] = useState(true);
   const [test, setTest] = useState<ConnectionTest>({ kind: "idle" });
@@ -44,6 +43,8 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
   const [confirmRemove, setConfirmRemove] = useState(false);
 
   const isServerSpace = Boolean(space?.server);
+  // Server storage needs a valid database name before testing or saving (the field explains why).
+  const serverBlocked = storage === "server" && databaseNameProblem(server.database) !== null;
   const passwordSaved = isServerSpace;
 
   useEffect(() => {
@@ -54,14 +55,7 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
     return () => window.removeEventListener("keydown", onKey);
   }, [busy, onClose]);
 
-  // New server space: suggest a database name from the space name until the user edits it.
-  const changeName = (value: string) => {
-    setName(value);
-    if (!space && !databaseTouched) setServer((s) => ({ ...s, database: suggestDatabaseName(value) }));
-  };
-
   const changeServer = (next: ServerSettings) => {
-    if (next.database !== server.database) setDatabaseTouched(true);
     setServer(next);
     setTest({ kind: "idle" });
   };
@@ -150,7 +144,7 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
               value={name}
               maxLength={100}
               placeholder="Work, Personal, School…"
-              onChange={(e) => changeName(e.target.value)}
+              onChange={(e) => setName(e.target.value)}
             />
           </label>
 
@@ -256,7 +250,7 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
                   <button
                     type="button"
                     className="secondary-button"
-                    disabled={busy || test.kind === "testing"}
+                    disabled={busy || test.kind === "testing" || serverBlocked}
                     onClick={testConnection}
                   >
                     {test.kind === "testing" ? "Testing…" : "Test connection"}
@@ -325,7 +319,7 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
             <button type="button" className="text-button" onClick={onClose} disabled={busy}>
               Cancel
             </button>
-            <button type="submit" className="primary-button" disabled={busy || !name.trim()}>
+            <button type="submit" className="primary-button" disabled={busy || !name.trim() || serverBlocked}>
               {busy ? "Working…" : space ? "Save" : "Create space"}
             </button>
           </footer>

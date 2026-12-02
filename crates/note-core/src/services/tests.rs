@@ -481,10 +481,11 @@ fn server_urls_escape_credentials_and_validate_names() {
     let maria = ServerSettings { engine: Engine::Mariadb, port: 3306, ..settings.clone() };
     assert!(maria.url("x").unwrap().starts_with("mariadb://"));
 
-    for bad in ["", "1notes", "notes-work", "notes; DROP", "a\"b", &"x".repeat(64)] {
+    for bad in ["", "1notes", "-notes", "notes work", "notes; DROP", "a\"b", "a`b", &"x".repeat(64)] {
         assert!(validate_database_name(bad).is_err(), "{bad:?} must be rejected");
     }
     assert!(validate_database_name("Notes_2").is_ok());
+    assert!(validate_database_name("venter-carl-notes-db").is_ok());
     assert!(ServerSettings { host: "bad host".into(), ..settings.clone() }.validate().is_err());
     assert!(ServerSettings { username: " ".into(), ..settings }.validate().is_err());
 }
@@ -498,7 +499,7 @@ async fn ensure_database_creates_a_missing_database_once() {
         return;
     }
     let mut url = url::Url::parse(&base).unwrap();
-    let name = format!("nt_test_{}", Uuid::new_v4().simple());
+    let name = format!("nt-test-{}", Uuid::new_v4().simple()); // hyphens: quoting must hold on real servers
     url.set_path(&format!("/{name}"));
     let url = url.to_string();
 

@@ -43,16 +43,18 @@ pub struct ServerSettings {
     pub username: String,
 }
 
-/// Database names go into `CREATE DATABASE` as identifiers, so only allow a
-/// plain, portable form: letters, digits and underscores, not starting with a digit.
+/// Database names go into `CREATE DATABASE` as quoted identifiers, so only allow
+/// a plain, portable form: letters, digits, `_` and `-` (e.g.
+/// `venter-carl-notes-db`), not starting with a digit or `-`, at most 63 long
+/// (PostgreSQL's limit). No quote characters can get through.
 pub fn validate_database_name(name: &str) -> AppResult<()> {
     let ok = !name.is_empty()
         && name.len() <= 63
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        && !name.starts_with(|c: char| c.is_ascii_digit());
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && !name.starts_with(|c: char| c.is_ascii_digit() || c == '-');
     if !ok {
         return Err(AppError::Invalid(
-            "Database name: use letters, digits and underscores (max 63), not starting with a digit".into(),
+            "Database name: use letters, digits, - and _ (max 63), starting with a letter or _".into(),
         ));
     }
     Ok(())
