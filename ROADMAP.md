@@ -168,6 +168,8 @@ _Status: local SQLite spaces work (switcher, new/settings/remove, choose or move
 - [x] "Create the database if it doesn't exist" (`note_core::db::server::ensure_database`; the user needs CREATEDB / CREATE rights). The database name is validated strictly because it goes into `CREATE DATABASE`.
 - [x] Edit a server space's connection later (new host or password); an empty password keeps the saved one
 - [x] `note-server` creates its own database on start too (`CREATE_DATABASE`, default on)
+- [x] Database name chosen per person (placeholder `surname-firstname-notes-db`, no auto-suggestion), checked live as you type: invalid characters are named, and Test/Create stay disabled until it's valid
+- [ ] Docs/hint for shared servers: a distinct name keeps data apart but not private. Real separation needs one database user per person (often needs the server admin at work); otherwise use remote spaces via `note-server`. Documented in `docs/database.md`.
 
 **Moving a space between storages**
 - [ ] "Move to server" / "Move to local file" in space settings, using the Phase 2 transfer tool's library code

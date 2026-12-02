@@ -113,6 +113,16 @@ SeaORM also keeps a `seaql_migrations` table with the migrations already applied
   - Only used by `note-server` for browser sign-ins.
   - Only the hash of the token is stored, so a copied database can't be used to take over a session.
 
+## Several people on one database server
+
+When people point database-server spaces at the same PostgreSQL or MariaDB server, each picks their own database name (the app suggests the form `surname-firstname-notes-db`), so their notes never land in the same tables.
+
+A distinct name keeps the data **apart**, but doesn't keep it **private**. Anyone whose database user may connect to the other databases can open them. For real separation, give each person their own database user that can only use (or create) their own database:
+- **PostgreSQL:** one role per person that owns its database, and `REVOKE CONNECT ON DATABASE … FROM PUBLIC`.
+- **MariaDB:** grant each user privileges on its own database only.
+
+On a work server, someone else usually manages database users, so this may need their help. Where that isn't possible, `note-server` (remote spaces) is the better fit: there, only the server holds database credentials, and each person signs in with their own account.
+
 ## Deleting
 
 | Deleted | Also removed |

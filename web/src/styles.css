@@ -855,3 +855,13 @@ button:disabled {
     width: auto;
   }
 }
+
+.field-warning {
+  margin: -4px 0 0;
+  font-size: 12px;
+  color: var(--danger);
+}
+
+.field input[aria-invalid="true"] {
+  border-color: var(--danger);
+}

@@ -4,6 +4,30 @@ import type { ServerSettings } from "../api";
 
 export const DEFAULT_PORTS: Record<ServerSettings["engine"], number> = { postgres: 5432, mariadb: 3306 };
 
+const NAME_CHAR = /^[A-Za-z0-9_-]$/;
+
+function describeChar(c: string): string {
+  if (c === " ") return "space";
+  if (c === "	") return "tab";
+  return `"${c}"`;
+}
+
+/**
+ * What's wrong with a database name, or null if it's fine. Same rules as the
+ * backend (`validate_database_name`): letters, digits, - and _, starting with a
+ * letter or _, at most 63 characters.
+ */
+export function databaseNameProblem(name: string): string | null {
+  if (!name) return "Enter a database name.";
+  const bad = [...new Set([...name].filter((c) => !NAME_CHAR.test(c)))];
+  if (bad.length) {
+    return `Not allowed: ${bad.map(describeChar).join(", ")} — use only letters (A–Z, no accents), digits, - and _.`;
+  }
+  if (/^[0-9-]/.test(name)) return "Start with a letter or _ (not a digit or -).";
+  if (name.length > 63) return `Too long: ${name.length} characters, the maximum is 63.`;
+  return null;
+}
+
 /** Password field with a show/hide toggle. */
 export function PasswordInput({
   value,
@@ -53,6 +77,8 @@ interface ServerFieldsProps {
 /** Engine, host, port, database, user and password of a database server. */
 export function ServerFields({ settings, onChange, password, onPasswordChange, passwordSaved }: ServerFieldsProps) {
   const id = useId();
+  // Only complain once something is typed; an empty field just shows the placeholder.
+  const nameProblem = settings.database ? databaseNameProblem(settings.database) : null;
   const set = <K extends keyof ServerSettings>(key: K, value: ServerSettings[K]) => onChange({ ...settings, [key]: value });
 
   const changeEngine = (engine: ServerSettings["engine"]) => {
@@ -106,12 +132,20 @@ export function ServerFields({ settings, onChange, password, onPasswordChange, p
           spellCheck={false}
           autoComplete="off"
           maxLength={63}
+          aria-invalid={nameProblem ? true : undefined}
+          aria-describedby={`${id}-db-help`}
           onChange={(e) => set("database", e.target.value)}
         />
       </label>
-      <p className="hint">
-        Pick a name that is yours alone on this server, e.g. surname-firstname-notes-db. Letters, digits, - and _.
-      </p>
+      {nameProblem ? (
+        <p id={`${id}-db-help`} className="field-warning" role="alert">
+          {nameProblem}
+        </p>
+      ) : (
+        <p id={`${id}-db-help`} className="hint">
+          Pick a name that is yours alone on this server, e.g. surname-firstname-notes-db. Letters, digits, - and _.
+        </p>
+      )}
 
       <div className="field-row">
         <label className="field grow">

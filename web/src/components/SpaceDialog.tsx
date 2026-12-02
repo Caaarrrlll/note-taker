@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { open as openFileDialog, save as saveFileDialog } from "@tauri-apps/plugin-dialog";
 
 import { errorMessage, spacesApi, type ServerSettings, type Space } from "../api";
-import { DEFAULT_PORTS, ServerFields } from "./ServerFields";
+import { databaseNameProblem, DEFAULT_PORTS, ServerFields } from "./ServerFields";
 
 export const SPACE_COLORS = ["#3b82f6", "#ef4444", "#22c55e", "#f59e0b", "#a855f7", "#ec4899", "#14b8a6", "#64748b"];
 
@@ -43,6 +43,8 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
   const [confirmRemove, setConfirmRemove] = useState(false);
 
   const isServerSpace = Boolean(space?.server);
+  // Server storage needs a valid database name before testing or saving (the field explains why).
+  const serverBlocked = storage === "server" && databaseNameProblem(server.database) !== null;
   const passwordSaved = isServerSpace;
 
   useEffect(() => {
@@ -248,7 +250,7 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
                   <button
                     type="button"
                     className="secondary-button"
-                    disabled={busy || test.kind === "testing"}
+                    disabled={busy || test.kind === "testing" || serverBlocked}
                     onClick={testConnection}
                   >
                     {test.kind === "testing" ? "Testing…" : "Test connection"}
@@ -317,7 +319,7 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
             <button type="button" className="text-button" onClick={onClose} disabled={busy}>
               Cancel
             </button>
-            <button type="submit" className="primary-button" disabled={busy || !name.trim()}>
+            <button type="submit" className="primary-button" disabled={busy || !name.trim() || serverBlocked}>
               {busy ? "Working…" : space ? "Save" : "Create space"}
             </button>
           </footer>
