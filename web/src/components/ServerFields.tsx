@@ -4,16 +4,6 @@ import type { ServerSettings } from "../api";
 
 export const DEFAULT_PORTS: Record<ServerSettings["engine"], number> = { postgres: 5432, mariadb: 3306 };
 
-/** A database name derived from the space name: `notes_work`, `notes_my_school`, ... */
-export function suggestDatabaseName(spaceName: string): string {
-  const slug = spaceName
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .slice(0, 50);
-  return slug ? `notes_${slug}` : "notes";
-}
-
 /** Password field with a show/hide toggle. */
 export function PasswordInput({
   value,
@@ -112,11 +102,16 @@ export function ServerFields({ settings, onChange, password, onPasswordChange, p
         <span>Database name</span>
         <input
           value={settings.database}
+          placeholder="surname-firstname-notes-db"
           spellCheck={false}
           autoComplete="off"
+          maxLength={63}
           onChange={(e) => set("database", e.target.value)}
         />
       </label>
+      <p className="hint">
+        Pick a name that is yours alone on this server, e.g. surname-firstname-notes-db. Letters, digits, - and _.
+      </p>
 
       <div className="field-row">
         <label className="field grow">
