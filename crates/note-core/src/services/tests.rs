@@ -623,6 +623,20 @@ fn server_urls_escape_credentials_and_validate_names() {
     assert!(ServerSettings { username: " ".into(), ..settings }.validate().is_err());
 }
 
+/// A rejected login explains that the database user must already exist.
+/// Runs against the real servers in CI (TEST_DATABASE_URL).
+#[tokio::test]
+async fn rejected_login_explains_the_database_user() {
+    let Ok(base) = std::env::var("TEST_DATABASE_URL") else { return };
+    if base.starts_with("sqlite") {
+        return;
+    }
+    let mut url = url::Url::parse(&base).unwrap();
+    url.set_password(Some("definitely-wrong")).unwrap();
+    let err = db::server::database_exists(url.as_str()).await.expect_err("wrong password").to_string();
+    assert!(err.contains("must already exist on the database server"), "{err}");
+}
+
 /// Creating a database on a real server. Runs when TEST_DATABASE_URL points at
 /// PostgreSQL or MariaDB/MySQL with a user allowed to create databases.
 #[tokio::test]

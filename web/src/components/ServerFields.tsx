@@ -166,7 +166,12 @@ export function ServerFields({ settings, onChange, password, onPasswordChange, p
           />
         </label>
       </div>
-      <p className="hint">The password is kept in your system's keychain, not in the app's settings file.</p>
+      <p className="hint">
+        User and password are a <strong>database login</strong> that must already exist on the server, not your
+        Note Taker web account. Ask the server's admin for one, or create it yourself (PostgreSQL: CREATE ROLE …
+        LOGIN PASSWORD …; MariaDB: CREATE USER …). The password is kept in your system's keychain, not in the app's
+        settings file.
+      </p>
     </div>
   );
 }

@@ -136,7 +136,18 @@ async fn connect_admin(admin_url: &str) -> AppResult<DatabaseConnection> {
         .sqlx_logging(false);
     Database::connect(opts)
         .await
-        .map_err(|e| AppError::Invalid(format!("Couldn't connect to the database server: {e}")))
+        .map_err(|e| {
+            let text = e.to_string();
+            // PostgreSQL: "password authentication failed"; MariaDB/MySQL: "Access denied for user".
+            let login_rejected = text.contains("password authentication failed") || text.contains("Access denied for user");
+            let hint = if login_rejected {
+                " The user must already exist on the database server (a database login, not your Note Taker \
+                 account), and user names are case-sensitive."
+            } else {
+                ""
+            };
+            AppError::Invalid(format!("Couldn't connect to the database server: {e}.{hint}"))
+        })
 }
 
 async fn exists_on(admin: &DatabaseConnection, backend: DbBackend, database: &str) -> AppResult<bool> {
