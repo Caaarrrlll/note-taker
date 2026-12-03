@@ -132,7 +132,7 @@ Move all data from one backend to another, for example from a local SQLite file 
 
 A level above pages: separate **spaces** such as Work, Personal and School, each with its own page tree, trash and **storage setting**. Example: Work stays in a local SQLite file on this machine, while Personal lives on a server database (Postgres/MariaDB on Unraid) so it is available from other machines.
 
-"Sync" here means the space *lives on the server*: its notes are stored there, not in a local copy. A server space uses **remote mode** (D8, D11): the app talks HTTPS to a self-hosted `note-server` (Phase 7), never to the database itself. An unreachable server makes that space unavailable until it is back (see "Offline" below).
+"Sync" here means the space *lives on the server*: its notes are stored there, not in a local copy. A server space uses **remote mode** (D8, D11): the app talks HTTPS to a self-hosted `note-server` (Phase 7), never to the database itself. An unreachable server makes that space unavailable until it is back (see "Offline with sync" below).
 
 **Storage is chosen per space, independently.** Any mix is allowed: space X on the server, space Z local only, and each space can be switched later (see "Moving a space between storages"). A local-only space never contacts the server, not even for metadata, and the space list itself (`spaces.json`) stays on the device.
 
@@ -175,11 +175,11 @@ _Status: local SQLite spaces work (switcher, new/settings/remove, choose or move
 - [x] New space → **Note Taker server**: address, email, password; links the server workspace named like the space (created if missing)
 - [x] Web app: the account's workspaces are its spaces (switcher + New space), so a remote space shows up in the browser under the same name
 - [x] Signed out (device removed or token gone): the space says so and Space settings → Sign in again restores it
-- [ ] Move a local space's notes into a remote space (copy into the account's workspace); today: create the remote space, then copy pages over, or use `note-transfer` on the server
+- [x] Space settings → **Move to Note Taker server…** for file and database-server spaces: signs in, copies every page (tree, trash, page links remapped to the new page IDs) into the empty server workspace named like the space, checks page and block counts, then switches the space; the old file/database is kept. This is how a space becomes reachable over the internet without exposing the database.
 - [ ] Rename/remove server workspaces from the web app
 
 **Moving a space between storages**
-- [x] "Move to server" / "Move to local file" in space settings, using the Phase 2 transfer tool's library code _(database servers now; `note-server` remote spaces come with part B)_
+- [x] "Move to server" / "Move to local file" in space settings, using the Phase 2 transfer tool's library code _(database servers; Note Taker server via "Move to Note Taker server…" above)_
 - [x] Copy first, verify row counts, then switch the space over; the old storage is kept until the user deletes it _(`note_core::transfer::copy_all`: one transaction, ids and timestamps kept, counts compared)_
 
 **Encryption** (optional, per space; D10)
@@ -198,8 +198,17 @@ Goal: notes stay unreadable to anyone who gets at the database itself (a copied 
 - [ ] Documented limits: structure and metadata stay visible (number of pages, nesting, sizes, timestamps). Encryption protects data at rest, not a machine where the space is unlocked.
 - [ ] Tests: round trip, wrong passphrase, tampered ciphertext is rejected, passphrase change, and no plaintext title or content in the raw database rows.
 
-**Offline** (later, only if needed)
-- [ ] Read-only local cache of a server space for when the server is unreachable (on a plane, or a network that blocks the server). Most useful for remote spaces on a travelling laptop. Real two-way sync with conflict handling is a much bigger feature and stays out of scope until there is a clear need.
+**Offline with sync** (remote spaces keep working without a network)
+
+Goal: with no network (or the server unreachable), a remote space still shows the notes as of the last sync and can be edited; everything changed meanwhile is sent to the server once it is reachable again.
+
+- [ ] Local cache per remote space: a SQLite file in the app data folder holding the last synced copy of the workspace (pages, blocks, trash), refreshed while online.
+- [ ] Reads fall back to the cache when the server can't be reached; the UI shows "Offline, last synced <time>".
+- [ ] Edits while offline go to the cache plus an outbox (ordered list of commands: create/rename/move/trash pages, save blocks). Survives app restarts.
+- [ ] On reconnect: replay the outbox against the server in order, then refresh the cache from the server.
+- [ ] Conflicts (the page also changed on the server since the last sync): detect via `updated_at`/a version per page; keep both (save the offline version as a conflicted copy page) rather than silently overwriting either side.
+- [ ] Server support: a "changes since <timestamp>" endpoint so refreshes don't download the whole workspace every time.
+- [ ] Tests: offline edit then reconnect, conflict produces a copy, outbox survives restart, trash/restore while offline.
 
 ## Phase 7: Self-hosted web app (container)
 

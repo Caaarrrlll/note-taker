@@ -46,12 +46,16 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
-  // File space: the "Move to database server" form is open.
-  const [movingToServer, setMovingToServer] = useState(false);
+  // Which "Move to …" form is open on an existing file or database-server space.
+  const [moving, setMoving] = useState<"server" | "remote" | null>(null);
+  const [moveReport, setMoveReport] = useState<string | null>(null);
+  const movingToServer = moving === "server";
+  const movingToRemote = moving === "remote";
 
   const isServerSpace = Boolean(space?.server);
   const isRemoteSpace = Boolean(space?.remote);
   const showServerForm = storage === "server" || movingToServer;
+  const showRemoteForm = storage === "remote" || movingToRemote;
   // Server storage needs a valid database name before testing or saving (the field explains why).
   const serverBlocked = showServerForm && databaseNameProblem(server.database) !== null;
   const passwordSaved = isServerSpace;
@@ -104,7 +108,7 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
     run(async () => {
       if (!space) return;
       const moved = await spacesApi.moveToServer(space.id, server, password, createDatabase);
-      setMovingToServer(false);
+      setMoving(null);
       setStorage("server");
       setPassword("");
       onSaved(moved);
@@ -119,6 +123,19 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
       setStorage("file");
       onSaved(moved);
     });
+
+  const moveToRemote = () =>
+    run(async () => {
+      if (!space) return;
+      const { space: moved, copied } = await spacesApi.moveToRemote(space.id, remoteUrl, remoteEmail, remotePassword);
+      setMoving(null);
+      setStorage("remote");
+      setRemotePassword("");
+      setMoveReport(`Copied ${copied.pages} pages (${copied.blocks} blocks) to the server.`);
+      onSaved(moved);
+    });
+
+  const toggleMoving = (target: "server" | "remote") => setMoving((m) => (m === target ? null : target));
 
   const testRemote = async () => {
     setRemoteTest({ kind: "testing" });
@@ -261,9 +278,17 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
                       type="button"
                       className={`secondary-button${movingToServer ? " selected" : ""}`}
                       disabled={busy}
-                      onClick={() => setMovingToServer((v) => !v)}
+                      onClick={() => toggleMoving("server")}
                     >
                       Move to database server…
+                    </button>
+                    <button
+                      type="button"
+                      className={`secondary-button${movingToRemote ? " selected" : ""}`}
+                      disabled={busy}
+                      onClick={() => toggleMoving("remote")}
+                    >
+                      Move to Note Taker server…
                     </button>
                   </div>
                 ) : (
@@ -298,13 +323,88 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
                     time: the file can get corrupted.
                   </p>
                 )}
-                {space && !movingToServer && (
+                {space && !moving && (
                   <p className="hint">Moving copies the file, checks the copy, then switches. The old file is kept.</p>
                 )}
               </>
             ) : null}
 
-            {storage === "remote" && (
+            {showServerForm && (
+              <>
+                <ServerFields
+                  settings={server}
+                  onChange={changeServer}
+                  password={password}
+                  onPasswordChange={(p) => {
+                    setPassword(p);
+                    setTest({ kind: "idle" });
+                  }}
+                  passwordSaved={passwordSaved}
+                />
+                <div className="row">
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={busy || test.kind === "testing" || serverBlocked}
+                    onClick={testConnection}
+                  >
+                    {test.kind === "testing" ? "Testing…" : "Test connection"}
+                  </button>
+                  {test.kind === "ok" && (
+                    <span className="test-ok" role="status">
+                      {test.databaseExists ? "Connected; the database exists." : "Connected; the database doesn't exist yet."}
+                    </span>
+                  )}
+                </div>
+                {test.kind === "failed" && (
+                  <p className="form-error" role="alert">
+                    {test.message}
+                  </p>
+                )}
+                {(!space || movingToServer) && (
+                  <label className="checkbox">
+                    <input type="checkbox" checked={createDatabase} onChange={(e) => setCreateDatabase(e.target.checked)} />
+                    Create the database if it doesn't exist
+                  </label>
+                )}
+                {movingToServer && (
+                  <>
+                    <p className="hint">
+                      Copies every page into that (empty) database, checks the copy, then switches this space to it.
+                      The local file is kept as it is.
+                    </p>
+                    <div className="row">
+                      <button type="button" className="primary-button" disabled={busy || serverBlocked} onClick={moveToServer}>
+                        {busy ? "Moving…" : "Copy notes to the server"}
+                      </button>
+                    </div>
+                  </>
+                )}
+                {isServerSpace && (
+                  <>
+                    <p className="hint">
+                      Changing these points the space at a different server or database; notes are not copied.
+                      To take the notes with you, use Move to a local file.
+                    </p>
+                    <div className="row">
+                      <button type="button" className="secondary-button" disabled={busy} onClick={moveToFile}>
+                        Move to a local file…
+                      </button>
+                      <button
+                        type="button"
+                        className={`secondary-button${movingToRemote ? " selected" : ""}`}
+                        disabled={busy}
+                        onClick={() => toggleMoving("remote")}
+                      >
+                        Move to Note Taker server…
+                      </button>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+
+            {showRemoteForm && (
               <div className="server-fields">
                 <label className="field">
                   <span>Server address</span>
@@ -369,83 +469,42 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
                     {remoteTest.message}
                   </p>
                 )}
+                {movingToRemote ? (
+                  <>
+                    <p className="hint">
+                      Signs this computer in, copies every page (with the trash) into the server workspace named like
+                      this space, checks the copy, then switches the space to it. That workspace must be empty. The
+                      notes here are kept as they are.
+                    </p>
+                    <div className="row">
+                      <button
+                        type="button"
+                        className="primary-button"
+                        disabled={busy || !(remoteUrl.trim() && remoteEmail.trim() && remotePassword)}
+                        onClick={moveToRemote}
+                      >
+                        {busy ? "Moving…" : "Copy notes to the server"}
+                      </button>
+                    </div>
+                  </>
+                ) : (
                 <p className="hint">
                   {isRemoteSpace
                     ? "Signing in again gives this computer a new device token and removes the old one."
                     : "Use the account you created in the web app. This space shows the server workspace with the same name (created if it doesn't exist). Your password isn't stored: the app keeps a device token in your system's keychain, and you can remove this computer later under Devices in the web app."}
                 </p>
+                )}
               </div>
             )}
 
-            {showServerForm && (
-              <>
-                <ServerFields
-                  settings={server}
-                  onChange={changeServer}
-                  password={password}
-                  onPasswordChange={(p) => {
-                    setPassword(p);
-                    setTest({ kind: "idle" });
-                  }}
-                  passwordSaved={passwordSaved}
-                />
-                <div className="row">
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    disabled={busy || test.kind === "testing" || serverBlocked}
-                    onClick={testConnection}
-                  >
-                    {test.kind === "testing" ? "Testing…" : "Test connection"}
-                  </button>
-                  {test.kind === "ok" && (
-                    <span className="test-ok" role="status">
-                      {test.databaseExists ? "Connected; the database exists." : "Connected; the database doesn't exist yet."}
-                    </span>
-                  )}
-                </div>
-                {test.kind === "failed" && (
-                  <p className="form-error" role="alert">
-                    {test.message}
-                  </p>
-                )}
-                {(!space || movingToServer) && (
-                  <label className="checkbox">
-                    <input type="checkbox" checked={createDatabase} onChange={(e) => setCreateDatabase(e.target.checked)} />
-                    Create the database if it doesn't exist
-                  </label>
-                )}
-                {movingToServer && (
-                  <>
-                    <p className="hint">
-                      Copies every page into that (empty) database, checks the copy, then switches this space to it.
-                      The local file is kept as it is.
-                    </p>
-                    <div className="row">
-                      <button type="button" className="primary-button" disabled={busy || serverBlocked} onClick={moveToServer}>
-                        {busy ? "Moving…" : "Copy notes to the server"}
-                      </button>
-                    </div>
-                  </>
-                )}
-                {isServerSpace && (
-                  <>
-                    <p className="hint">
-                      Changing these points the space at a different server or database; notes are not copied.
-                      To take the notes with you, use Move to a local file.
-                    </p>
-                    <div className="row">
-                      <button type="button" className="secondary-button" disabled={busy} onClick={moveToFile}>
-                        Move to a local file…
-                      </button>
-                    </div>
-                  </>
-                )}
-              </>
-            )}
           </fieldset>
 
             </>
+          )}
+          {moveReport && (
+            <p className="test-ok" role="status">
+              {moveReport}
+            </p>
           )}
           {error && (
             <p className="form-error" role="alert">

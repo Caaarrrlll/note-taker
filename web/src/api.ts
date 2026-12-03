@@ -157,6 +157,18 @@ export const spacesApi = {
     invoke<Space>("move_space_to_server", { id, settings, password, createDatabase }),
   /** Copy a server space into a new local SQLite file, check it, switch; the server database is kept. */
   moveToFile: (id: string, path: string) => invoke<Space>("move_space_to_file", { id, path }),
+  /**
+   * Sign in to a Note Taker server, copy every page of this file or database-server space into the
+   * (empty) server workspace named like the space, check the copy, then switch the space to it.
+   * The old file or database is kept.
+   */
+  moveToRemote: (id: string, url: string, email: string, password: string) =>
+    invoke<{ space: Space; copied: { pages: number; blocks: number } }>("move_space_to_remote", {
+      id,
+      url,
+      email,
+      password,
+    }),
   /** Does a Note Taker server answer at `url`? */
   testRemote: (url: string) => invoke<void>("test_remote_server", { url }),
   /** Sign this device in to a Note Taker server and link the workspace named like the space. */

@@ -491,6 +491,66 @@ impl Spaces {
         Ok(space)
     }
 
+    /// "Move to Note Taker server": copy a local-file or database-server space
+    /// into an (empty) workspace named like the space on a note-server, then
+    /// switch the space to it. The old file or database is left as it was.
+    pub async fn move_to_remote(&self, id: &str, url: &str, email: &str, password: &str) -> AppResult<(Space, remote::CopyReport)> {
+        let space = self.get(id)?;
+        if space.remote.is_some() {
+            return Err(AppError::Invalid("This space is already on a Note Taker server".into()));
+        }
+        if self.first_space_override.is_some() && self.list().first().is_some_and(|s| s.id == id) {
+            return Err(AppError::Invalid("This space uses DATABASE_URL and can't be moved".into()));
+        }
+        let url = remote::normalize_url(url)?;
+        let email = email.trim().to_string();
+        if email.is_empty() {
+            return Err(AppError::Invalid("Enter the email of your account on the server".into()));
+        }
+
+        let source = self.open(id).await?;
+        let token = remote::sign_in(&url, &email, password, &device_name()).await?;
+        let client = RemoteClient::new(&url, token.clone())?;
+        let copied = async {
+            let workspace_id = Self::link_workspace(&client, &space.name, None).await?;
+            let taken = self
+                .list()
+                .iter()
+                .any(|s| s.remote.as_ref().is_some_and(|r| r.url == url && r.workspace_id == workspace_id));
+            if taken {
+                return Err(AppError::Invalid(
+                    "Another space already shows that workspace on this server; rename this space first".into(),
+                ));
+            }
+            let report = remote::copy_to_remote(&source.db, source.user_id, &client, workspace_id).await?;
+            Ok((workspace_id, report))
+        }
+        .await;
+        let (workspace_id, report) = match copied {
+            Ok(done) => done,
+            Err(e) => {
+                remote::sign_out(&url, &token).await;
+                return Err(e);
+            }
+        };
+
+        // Switch. The keychain entry now holds the device token (a database
+        // password stored there before is replaced; the database itself stays).
+        save_password(id, &token)?;
+        let moved = {
+            let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
+            let s = list.iter_mut().find(|s| s.id == id).ok_or(AppError::NotFound("Space"))?;
+            s.path = None;
+            s.server = None;
+            s.remote = Some(RemoteSettings { url, email, workspace_id });
+            s.clone()
+        };
+        self.save()?;
+        self.close(id).await;
+        self.remotes.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        Ok((moved, report))
+    }
+
     /// Sign in again (e.g. after the device was revoked, or a new server address).
     /// Keeps the same workspace when it still exists; the old token is revoked.
     pub async fn update_remote(&self, id: &str, url: &str, email: &str, password: &str) -> AppResult<Space> {
@@ -951,6 +1011,76 @@ mod tests {
             remote::sign_out(&base, &token).await;
             let after = client.call::<Vec<WorkspaceResponse>>("list_workspaces", json!({})).await;
             assert!(matches!(after, Err(AppError::Unauthenticated)));
+        });
+    }
+
+    #[test]
+    fn copying_a_space_to_the_server_keeps_tree_links_and_trash() {
+        use note_core::api::{BlockResponse, DocumentResponse};
+        use note_core::services::block_service::{self, BlockInput};
+        use serde_json::json;
+
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        tauri::async_runtime::block_on(async {
+            // Local source: A > B > C, C links to B (inside a list item), D (trashed) > E.
+            let local = db::connect(&DbConfig { url: "sqlite::memory:".into(), max_connections: None }).await.unwrap();
+            let user = auth_service::ensure_local_user(&local).await.unwrap();
+            let ws = workspace_service::ensure_default_workspace(&local, user.id).await.unwrap();
+            let a = document_service::create_document(&local, user.id, ws.id, "A", None).await.unwrap();
+            let b = document_service::create_document(&local, user.id, ws.id, "B", Some(a.id)).await.unwrap();
+            let c = document_service::create_document(&local, user.id, ws.id, "C", Some(b.id)).await.unwrap();
+            let d = document_service::create_document(&local, user.id, ws.id, "D", None).await.unwrap();
+            document_service::create_document(&local, user.id, ws.id, "E", Some(d.id)).await.unwrap();
+            document_service::archive_document(&local, user.id, d.id).await.unwrap();
+            let link = json!({
+                "type": "bulletListItem",
+                "content": [{ "type": "text", "text": "see" }],
+                "children": [{ "type": "pageLink", "props": { "pageId": b.id.to_string() }, "children": [] }]
+            });
+            let text = json!({ "type": "paragraph", "content": [{ "type": "text", "text": "hello" }] });
+            block_service::save_document_blocks(&local, user.id, c.id, vec![
+                BlockInput { id: None, block_type: "paragraph".into(), content: text },
+                BlockInput { id: None, block_type: "bulletListItem".into(), content: link },
+            ])
+            .await
+            .unwrap();
+
+            // Server with an account.
+            let base = start_note_server().await;
+            reqwest::Client::new()
+                .post(format!("{base}/api/auth/setup"))
+                .header("X-Requested-With", "note-taker")
+                .json(&json!({ "email": "me@example.com", "displayName": "Me", "password": "correct horse battery" }))
+                .send()
+                .await
+                .unwrap();
+            let token = remote::sign_in(&base, "me@example.com", "correct horse battery", "test").await.unwrap();
+            let client = RemoteClient::new(&base, token).unwrap();
+            let target = Spaces::link_workspace(&client, "Personal", None).await.unwrap();
+
+            let report = remote::copy_to_remote(&local, user.id, &client, target).await.unwrap();
+            assert_eq!(report, remote::CopyReport { pages: 5, blocks: 2 });
+
+            let live: Vec<DocumentResponse> = client.call("list_documents", json!({ "workspaceId": target })).await.unwrap();
+            let trash: Vec<DocumentResponse> =
+                client.call("list_archived_documents", json!({ "workspaceId": target })).await.unwrap();
+            let by_title = |t: &str| live.iter().chain(trash.iter()).find(|p| p.title == t).unwrap();
+            let (na, nb, nc) = (by_title("A"), by_title("B"), by_title("C"));
+            assert_eq!(nb.parent_id, Some(na.id), "tree kept");
+            assert_eq!(nc.parent_id, Some(nb.id), "tree kept");
+            assert_eq!(
+                trash.iter().map(|p| p.title.as_str()).collect::<std::collections::BTreeSet<_>>(),
+                ["D", "E"].into_iter().collect(),
+                "trash kept"
+            );
+
+            let blocks: Vec<BlockResponse> = client.call("get_document_blocks", json!({ "documentId": nc.id })).await.unwrap();
+            let linked = &blocks[1].content["children"][0]["props"]["pageId"];
+            assert_eq!(linked, &json!(nb.id.to_string()), "page link points at the copied page");
+
+            // A second copy into the same (now non-empty) workspace is refused.
+            let again = remote::copy_to_remote(&local, user.id, &client, target).await;
+            assert!(matches!(again, Err(AppError::Invalid(_))));
         });
     }
 

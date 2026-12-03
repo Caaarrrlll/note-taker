@@ -59,6 +59,7 @@ pub fn run() {
             commands::test_remote_server,
             commands::create_remote_space,
             commands::update_remote_space,
+            commands::move_space_to_remote,
             commands::get_current_user,
             commands::list_workspaces,
             commands::create_workspace,
