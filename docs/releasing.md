@@ -31,9 +31,9 @@ The key has no password (`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` is empty). `cargo 
    - the container image on GHCR
 
    The installers, signatures and `latest.json` go into a **draft** release.
-4. Review the draft on GitHub and **publish** it. Installed apps (v0.2.0 and later) see the update on their next start, or through **Check for updates…** in the space menu.
+4. When every build has succeeded, the `publish` job makes the release public automatically. Installed apps (v0.2.0 and later) see the update on their next start, or through **Check for updates…** in the space menu. If a build fails, the release stays a draft and nothing is offered.
 
-Drafts are invisible to the updater: it reads `releases/latest/download/latest.json`, which only resolves the latest *published* release.
+To go back to reviewing each release by hand, remove the `publish` job from `release.yml`; releases then stay drafts until you publish them. Drafts are invisible to the updater: it reads `releases/latest/download/latest.json`, which only resolves the latest *published* release.
 
 ## Which installs update themselves
 
