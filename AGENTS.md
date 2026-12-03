@@ -38,7 +38,7 @@ crates/note-transfer/    CLI: note-transfer --from <URL|FILE> --to <URL|FILE> [-
 apps/desktop/            Desktop app (Tauri shell), depends on note-core
   src/lib.rs             App entry: .env, DB connect, local-user sign-in, app.manage(...), commands
   src/spaces.rs          Spaces: spaces.json + one lazily opened pool (and local user) per space; a space is a SQLite file, a PostgreSQL/MariaDB database (password in the OS keychain via `keyring`), or a remote workspace on a note-server (device token in the keychain)
-  src/remote.rs          Remote spaces: device sign-in, RemoteClient forwarding commands to note-server (`POST /api/<command>`, Bearer token)
+  src/remote.rs          Remote spaces: device sign-in, RemoteClient forwarding commands to note-server (`POST /api/<command>`, Bearer token), `copy_to_remote` (move a local/DB space into a server workspace)
   src/commands/          #[tauri::command] fns: State<Spaces> + space_id; space_commands.rs manages spaces
   tauri.conf.json        Tauri config (frontendDist = ../../web/dist)
   capabilities/          Tauri v2 permission sets

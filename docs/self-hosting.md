@@ -69,6 +69,14 @@ The space shows the workspace with the same name, and creates it if it doesn't e
 - **Revoking:** **Devices…** in the web app's space menu lists signed-in computers. Removing one signs it out at once, and its space shows "signed out" until you choose **Sign in again**.
 - **Only HTTPS is needed:** the desktop never talks to the database, so the database can stay private behind the proxy.
 
+### Moving an existing space to the server
+
+A space stored in a local file or on a database server can be moved to the Note Taker server, so it can be reached over the internet:
+1. Open **Space settings** for the space and choose **Move to Note Taker server…**.
+2. Enter `https://<domain>` plus your web account's email and password, then **Copy notes to the server**.
+
+The app signs this computer in, then copies every page into the server workspace named like the space. That covers nesting, the trash and links between pages. If the workspace doesn't exist yet, the app creates it. The workspace must be empty, so the copy never mixes with existing notes. The app checks the copy by counting pages and blocks, then switches the space to the server. The old file or database is not changed or deleted. Remove it yourself once you're happy.
+
 ## Backups
 
 - **SQLite:** back up the `/data` folder. For a consistent copy, stop the container first, or copy `notes.db` together with `notes.db-wal`.

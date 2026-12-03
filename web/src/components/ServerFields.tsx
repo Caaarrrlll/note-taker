@@ -124,6 +124,14 @@ export function ServerFields({ settings, onChange, password, onPasswordChange, p
         </label>
       </div>
 
+      {/^\s*https?:\/\//i.test(settings.host) && (
+        <p className="field-warning" role="alert">
+          That's a web address. This form talks to PostgreSQL or MariaDB directly (host name or IP only). To reach
+          your notes over the internet through a Note Taker server, use "Note Taker server" storage, or "Move to Note
+          Taker server…" on an existing space.
+        </p>
+      )}
+
       <label className="field">
         <span>Database name</span>
         <input

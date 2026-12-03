@@ -157,6 +157,172 @@ impl RemoteClient {
     }
 }
 
+/// What `copy_to_remote` copied.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyReport {
+    pub pages: usize,
+    pub blocks: usize,
+}
+
+/// Point page links (`pageLink` blocks, including nested ones) at the new page ids.
+fn remap_page_links(value: &mut Value, ids: &std::collections::HashMap<String, String>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::String(page_id)) = map.get_mut("pageId") {
+                if let Some(new_id) = ids.get(page_id.as_str()) {
+                    *page_id = new_id.clone();
+                }
+            }
+            for v in map.values_mut() {
+                remap_page_links(v, ids);
+            }
+        }
+        Value::Array(items) => {
+            for v in items {
+                remap_page_links(v, ids);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Copy every page (with its blocks, nesting, page links and trash state) of
+/// the local `user_id`'s workspace in `db` into the empty server workspace
+/// `workspace_id`, then check the copy. On failure, pages already created on
+/// the server are deleted again. The local data is only read.
+pub async fn copy_to_remote<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    user_id: uuid::Uuid,
+    client: &RemoteClient,
+    workspace_id: uuid::Uuid,
+) -> AppResult<CopyReport> {
+    use std::collections::{HashMap, HashSet};
+
+    use note_core::api::{BlockResponse, DocumentResponse};
+    use note_core::services::{block_service, document_service, workspace_service};
+
+    // The target must be empty, so a move can't mix two sets of notes.
+    let existing: Vec<DocumentResponse> = client.call("list_documents", json!({ "workspaceId": workspace_id })).await?;
+    let trashed: Vec<DocumentResponse> =
+        client.call("list_archived_documents", json!({ "workspaceId": workspace_id })).await?;
+    if !existing.is_empty() || !trashed.is_empty() {
+        return Err(AppError::Invalid(
+            "The server already has pages in a workspace with this space's name. Rename the space (or that workspace) and try again.".into(),
+        ));
+    }
+
+    let source_ws = workspace_service::list_user_workspaces(db, user_id)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(AppError::NotFound("Workspace"))?;
+    let mut pages = document_service::list_documents(db, user_id, source_ws.id).await?;
+    pages.extend(document_service::list_archived_documents(db, user_id, source_ws.id).await?);
+    pages.sort_by_key(|p| p.created_at);
+
+    let mut new_ids: HashMap<String, String> = HashMap::new();
+    let result = async {
+        // Parents before children: repeat passes until every page is placed.
+        let mut remaining = pages.clone();
+        while !remaining.is_empty() {
+            let before = remaining.len();
+            let mut next = Vec::new();
+            for page in remaining {
+                let parent = match page.parent_id {
+                    None => None,
+                    Some(p) => match new_ids.get(&p.to_string()) {
+                        Some(new) => Some(new.clone()),
+                        // Parent not copied yet (or outside this workspace): later pass / top level.
+                        None if pages.iter().any(|x| x.id == p) => {
+                            next.push(page);
+                            continue;
+                        }
+                        None => None,
+                    },
+                };
+                let created: DocumentResponse = client
+                    .call(
+                        "create_document",
+                        json!({ "workspaceId": workspace_id, "title": page.title, "parentId": parent }),
+                    )
+                    .await?;
+                new_ids.insert(page.id.to_string(), created.id.to_string());
+            }
+            if next.len() == before {
+                return Err(AppError::Internal("Page tree has a cycle; nothing more can be placed".into()));
+            }
+            remaining = next;
+        }
+
+        // Content, with page links pointing at the new pages.
+        let mut blocks_copied = 0;
+        for page in &pages {
+            let blocks = block_service::get_document_blocks(db, user_id, page.id).await?;
+            if blocks.is_empty() {
+                continue;
+            }
+            blocks_copied += blocks.len();
+            let input: Vec<block_service::BlockInput> = blocks
+                .into_iter()
+                .map(|b| {
+                    let mut content = b.content;
+                    remap_page_links(&mut content, &new_ids);
+                    block_service::BlockInput { id: Some(b.id.to_string()), block_type: b.block_type, content }
+                })
+                .collect();
+            client
+                .call::<()>("save_document_blocks", json!({ "documentId": new_ids[&page.id.to_string()], "blocks": input }))
+                .await?;
+        }
+
+        // Trash: archive the top of each trashed subtree (archiving cascades).
+        let archived: HashSet<_> = pages.iter().filter(|p| p.is_archived).map(|p| p.id).collect();
+        for page in pages.iter().filter(|p| p.is_archived) {
+            if page.parent_id.is_some_and(|p| archived.contains(&p)) {
+                continue;
+            }
+            client
+                .call::<Vec<String>>("archive_document", json!({ "id": new_ids[&page.id.to_string()] }))
+                .await?;
+        }
+
+        // Check: same number of pages (live + trash) and blocks on the server.
+        let live: Vec<DocumentResponse> = client.call("list_documents", json!({ "workspaceId": workspace_id })).await?;
+        let trash: Vec<DocumentResponse> =
+            client.call("list_archived_documents", json!({ "workspaceId": workspace_id })).await?;
+        let mut blocks_on_server = 0;
+        for page in live.iter().chain(trash.iter()) {
+            let blocks: Vec<BlockResponse> = client.call("get_document_blocks", json!({ "documentId": page.id })).await?;
+            blocks_on_server += blocks.len();
+        }
+        let report = CopyReport { pages: live.len() + trash.len(), blocks: blocks_on_server };
+        let expected = CopyReport { pages: pages.len(), blocks: blocks_copied };
+        if report != expected {
+            return Err(AppError::Internal(format!(
+                "The copy on the server didn't match (expected {expected:?}, found {report:?})"
+            )));
+        }
+        Ok(report)
+    }
+    .await;
+
+    if result.is_err() {
+        // Best effort: remove what was created, so a retry starts from an empty workspace.
+        for (old, new) in &new_ids {
+            let is_root = pages
+                .iter()
+                .find(|p| &p.id.to_string() == old)
+                .is_some_and(|p| p.parent_id.is_none_or(|parent| !new_ids.contains_key(&parent.to_string())));
+            if is_root {
+                let _ = client.call::<Vec<String>>("archive_document", json!({ "id": new })).await;
+                let _ = client.call::<Vec<String>>("delete_document_permanently", json!({ "id": new })).await;
+            }
+        }
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

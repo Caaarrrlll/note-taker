@@ -129,3 +129,24 @@ pub async fn update_remote_space(
 ) -> AppResult<Space> {
     spaces.update_remote(&id, &url, &email, &password).await
 }
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovedToRemote {
+    pub space: Space,
+    pub copied: crate::remote::CopyReport,
+}
+
+/// Copy a local-file or database-server space into a workspace on a Note Taker
+/// server, check it, and switch the space to it. The old storage is kept.
+#[tauri::command]
+pub async fn move_space_to_remote(
+    spaces: State<'_, Spaces>,
+    id: String,
+    url: String,
+    email: String,
+    password: String,
+) -> AppResult<MovedToRemote> {
+    let (space, copied) = spaces.move_to_remote(&id, &url, &email, &password).await?;
+    Ok(MovedToRemote { space, copied })
+}
