@@ -123,6 +123,7 @@ function Spaces({ account, onCheckForUpdates }: SpacesProps) {
             ? {
                 // Web: spaces are the account's workspaces on the server.
                 onNew: () => setDialog({ kind: "new" }),
+                onSettings: () => setDialog({ kind: "settings", space: active }),
                 onDevices: () => setDialog({ kind: "devices" }),
                 account: { label: account.user.email, onSignOut: account.signOut },
               }

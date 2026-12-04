@@ -1,4 +1,7 @@
-use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder,
+    Set,
+};
 use uuid::Uuid;
 
 use crate::entities::workspaces;
@@ -39,6 +42,34 @@ pub async fn get_owned_workspace<C: ConnectionTrait>(db: &C, owner_id: Uuid, id:
         .one(db)
         .await?
         .ok_or(AppError::NotFound("Workspace"))
+}
+
+pub async fn rename_workspace<C: ConnectionTrait>(
+    db: &C,
+    owner_id: Uuid,
+    id: Uuid,
+    name: &str,
+) -> AppResult<workspaces::Model> {
+    let mut ws = get_owned_workspace(db, owner_id, id).await?.into_active_model();
+    ws.name = Set(validate_name(name)?);
+    Ok(ws.update(db).await?)
+}
+
+/// Delete a workspace with all its pages (trash included) and their blocks.
+/// The user's last workspace can't be deleted: the web app always shows one.
+pub async fn delete_workspace<C: ConnectionTrait>(db: &C, owner_id: Uuid, id: Uuid) -> AppResult<()> {
+    get_owned_workspace(db, owner_id, id).await?;
+    let count = workspaces::Entity::find()
+        .filter(workspaces::Column::OwnerId.eq(owner_id))
+        .count(db)
+        .await?;
+    if count <= 1 {
+        return Err(AppError::Invalid("This is your only space, so it can't be removed".into()));
+    }
+
+    // Pages (trash included) and their blocks go with it: the foreign keys cascade.
+    workspaces::Entity::delete_by_id(id).exec(db).await?;
+    Ok(())
 }
 
 /// Make sure the user has at least one workspace (first run).

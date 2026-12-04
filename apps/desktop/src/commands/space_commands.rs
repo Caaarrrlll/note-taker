@@ -24,8 +24,8 @@ pub async fn create_space(
 }
 
 #[tauri::command]
-pub fn update_space(spaces: State<'_, Spaces>, id: String, name: String, color: String) -> AppResult<Space> {
-    spaces.update(&id, &name, &color)
+pub async fn update_space(spaces: State<'_, Spaces>, id: String, name: String, color: String) -> AppResult<Space> {
+    spaces.update(&id, &name, &color).await
 }
 
 /// Removes the space from the list; its file stays on disk.

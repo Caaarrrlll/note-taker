@@ -300,8 +300,16 @@ impl Spaces {
         Ok(space)
     }
 
-    pub fn update(&self, id: &str, name: &str, color: &str) -> AppResult<Space> {
+    /// Rename or recolour a space. A remote space's server workspace is renamed too,
+    /// so the web app and other computers show the same name.
+    pub async fn update(&self, id: &str, name: &str, color: &str) -> AppResult<Space> {
         let (name, color) = (validate_name(name)?, validate_color(color)?);
+        if self.get(id)?.name != name {
+            if let Some(remote) = self.remote(id)? {
+                let args = serde_json::json!({ "id": remote.workspace_id, "name": name });
+                remote.client.call::<WorkspaceResponse>("rename_workspace", args).await?;
+            }
+        }
         let updated = {
             let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
             let space = list.iter_mut().find(|s| s.id == id).ok_or(AppError::NotFound("Space"))?;
@@ -1006,6 +1014,14 @@ mod tests {
                 .unwrap();
             let back: Vec<BlockResponse> = client.call("get_document_blocks", json!({ "documentId": doc.id })).await.unwrap();
             assert_eq!(back[0].content, content);
+
+            // Rename (desktop rename of a remote space) and remove (web app) a workspace.
+            let renamed: WorkspaceResponse =
+                client.call("rename_workspace", json!({ "id": ws, "name": "Home" })).await.unwrap();
+            assert_eq!(renamed.name, "Home");
+            client.call::<()>("delete_workspace", json!({ "id": ws })).await.unwrap();
+            let left: Vec<WorkspaceResponse> = client.call("list_workspaces", json!({})).await.unwrap();
+            assert_eq!(left.len(), 1);
 
             // Signed out: the same client now gets "unauthenticated".
             remote::sign_out(&base, &token).await;
