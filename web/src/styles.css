@@ -130,7 +130,16 @@ button {
   opacity: 0.5;
 }
 
-.tree-row.drop-target,
+/* Drop before/after a page: a line above or below the row. */
+.tree-row.drop-before {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.tree-row.drop-after {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.tree-row.drop-inside,
 .top-level-drop.drop-target {
   background: var(--selected);
   box-shadow: inset 0 0 0 1.5px var(--accent);

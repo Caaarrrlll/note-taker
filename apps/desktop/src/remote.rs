@@ -219,7 +219,8 @@ pub async fn copy_to_remote<C: sea_orm::ConnectionTrait>(
         .ok_or(AppError::NotFound("Workspace"))?;
     let mut pages = document_service::list_documents(db, user_id, source_ws.id).await?;
     pages.extend(document_service::list_archived_documents(db, user_id, source_ws.id).await?);
-    pages.sort_by_key(|p| p.created_at);
+    // Display order, so each parent's children are created (and numbered) in the same order.
+    pages.sort_by_key(|p| (p.sort_order, p.created_at));
 
     let mut new_ids: HashMap<String, String> = HashMap::new();
     let result = async {

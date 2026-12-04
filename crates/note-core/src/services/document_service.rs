@@ -28,6 +28,26 @@ pub async fn get_owned_document<C: ConnectionTrait>(db: &C, user_id: Uuid, id: U
         .ok_or(AppError::NotFound("Document"))
 }
 
+/// The live pages directly under `parent_id` (top level for `None`), in display order.
+async fn siblings<C: ConnectionTrait>(
+    db: &C,
+    workspace_id: Uuid,
+    parent_id: Option<Uuid>,
+) -> AppResult<Vec<documents::Model>> {
+    let parent_filter = match parent_id {
+        Some(id) => documents::Column::ParentId.eq(id),
+        None => documents::Column::ParentId.is_null(),
+    };
+    Ok(documents::Entity::find()
+        .filter(documents::Column::WorkspaceId.eq(workspace_id))
+        .filter(parent_filter)
+        .filter(documents::Column::IsArchived.eq(false))
+        .order_by_asc(documents::Column::SortOrder)
+        .order_by_asc(documents::Column::CreatedAt)
+        .all(db)
+        .await?)
+}
+
 pub async fn create_document<C: ConnectionTrait>(
     db: &C,
     user_id: Uuid,
@@ -43,12 +63,15 @@ pub async fn create_document<C: ConnectionTrait>(
         }
     }
 
+    // New pages go last among their siblings.
+    let last = siblings(db, workspace_id, parent_id).await?.iter().map(|d| d.sort_order).max();
     let doc = documents::ActiveModel {
         id: Set(Uuid::new_v4()),
         title: Set(normalize_title(title)?),
         workspace_id: Set(workspace_id),
         parent_id: Set(parent_id),
         is_archived: Set(false),
+        sort_order: Set(last.map_or(0, |n| n + 1)),
         ..Default::default()
     };
     Ok(doc.insert(db).await?)
@@ -60,6 +83,7 @@ pub async fn list_documents<C: ConnectionTrait>(db: &C, user_id: Uuid, workspace
     Ok(documents::Entity::find()
         .filter(documents::Column::WorkspaceId.eq(workspace_id))
         .filter(documents::Column::IsArchived.eq(false))
+        .order_by_asc(documents::Column::SortOrder)
         .order_by_asc(documents::Column::CreatedAt)
         .all(db)
         .await?)
@@ -109,12 +133,14 @@ pub async fn archive_document<C: ConnectionTrait>(db: &C, user_id: Uuid, id: Uui
     Ok(ids)
 }
 
-/// Move a page under another page (`Some`) or to the top level (`None`).
+/// Move a page under another page (`Some`) or to the top level (`None`), at
+/// `position` among its new siblings (0 = first; `None` or past the end = last).
 pub async fn move_document<C: ConnectionTrait>(
     db: &C,
     user_id: Uuid,
     id: Uuid,
     new_parent_id: Option<Uuid>,
+    position: Option<usize>,
 ) -> AppResult<documents::Model> {
     let doc = get_owned_document(db, user_id, id).await?;
 
@@ -136,8 +162,28 @@ pub async fn move_document<C: ConnectionTrait>(
         }
     }
 
+    // Renumber the new siblings 0, 1, 2, ... with the page at its place. Only
+    // rows whose number changes are written (no updated_at bump for them).
+    let order: Vec<documents::Model> = siblings(db, doc.workspace_id, new_parent_id)
+        .await?
+        .into_iter()
+        .filter(|d| d.id != id)
+        .collect();
+    let index = position.unwrap_or(order.len()).min(order.len());
+    for (i, sibling) in order.iter().enumerate() {
+        let wanted = if i < index { i } else { i + 1 } as i32;
+        if sibling.sort_order != wanted {
+            documents::Entity::update_many()
+                .col_expr(documents::Column::SortOrder, Expr::value(wanted))
+                .filter(documents::Column::Id.eq(sibling.id))
+                .exec(db)
+                .await?;
+        }
+    }
+
     let mut active: documents::ActiveModel = doc.into();
     active.parent_id = Set(new_parent_id);
+    active.sort_order = Set(index as i32);
     Ok(active.update(db).await?)
 }
 

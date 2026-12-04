@@ -31,13 +31,13 @@ interface SidebarProps {
   onSelect: (id: string) => void;
   onCreate: (parentId: string | null) => void;
   onArchive: (id: string) => void;
-  /** Drag and drop: put page `id` inside `parentId` (null: top level). */
-  onMove: (id: string, parentId: string | null) => void;
+  /** Drag and drop: put page `id` inside `parentId` (null: top level) at `position` (omitted: last). */
+  onMove: (id: string, parentId: string | null, position?: number) => void;
   onOpenTrash: () => void;
 }
 
-/** Where a dragged page would land: inside a page, or at the top level. */
-type DropTarget = string | "top" | null;
+/** Where a dragged page would land: before/after/inside a page, or at the end of the top level. */
+type DropTarget = { id: string; where: "before" | "after" | "inside" } | "top" | null;
 
 export function Sidebar({ spaceMenu, docs, selectedId, onSelect, onCreate, onArchive, onMove, onOpenTrash }: SidebarProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -73,15 +73,25 @@ export function Sidebar({ spaceMenu, docs, selectedId, onSelect, onCreate, onArc
     if (ancestors.length) setExpanded((prev) => new Set([...prev, ...ancestors]));
   }, [selectedId, byId]);
 
-  /** Can the dragged page go inside `targetId`? Not into itself, its own subtree, or where it already is. */
-  const canDropInto = (targetId: string) => {
-    if (!dragId || targetId === dragId || byId.get(dragId)?.parentId === targetId) return false;
+  /** Is `targetId` the dragged page or inside it? Then nothing can be dropped there. */
+  const inDragged = (targetId: string) => {
     let cursor: string | null | undefined = targetId;
     while (cursor) {
-      if (cursor === dragId) return false;
+      if (cursor === dragId) return true;
       cursor = byId.get(cursor)?.parentId;
     }
-    return true;
+    return false;
+  };
+
+  /** Where a drop at this height of a row lands: top quarter before, bottom quarter after, else inside. */
+  const dropAt = (e: React.DragEvent, doc: Doc): DropTarget => {
+    if (!dragId || inDragged(doc.id)) return null;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const y = (e.clientY - rect.top) / rect.height;
+    if (y < 0.25) return { id: doc.id, where: "before" };
+    if (y > 0.75) return { id: doc.id, where: "after" };
+    // Inside: not where it already is.
+    return byId.get(dragId)?.parentId === doc.id ? null : { id: doc.id, where: "inside" };
   };
   const draggedIsNested = Boolean(dragId && byId.get(dragId)?.parentId);
 
@@ -90,10 +100,20 @@ export function Sidebar({ spaceMenu, docs, selectedId, onSelect, onCreate, onArc
     setDropTarget(null);
   };
 
-  const drop = (parentId: string | null) => {
-    if (dragId) {
-      onMove(dragId, parentId);
-      if (parentId) setExpanded((prev) => new Set(prev).add(parentId));
+  const drop = (target: DropTarget) => {
+    if (!dragId || !target) {
+      // Nothing to do (e.g. dropped onto itself).
+    } else if (target === "top") {
+      onMove(dragId, null);
+    } else if (target.where === "inside") {
+      onMove(dragId, target.id);
+      setExpanded((prev) => new Set(prev).add(target.id));
+    } else {
+      // Before/after a page: same parent as that page, at its place among the siblings.
+      const parentId = byId.get(target.id)?.parentId ?? null;
+      const siblings = (parentId ? (children.get(parentId) ?? []) : roots).filter((d) => d.id !== dragId);
+      const index = siblings.findIndex((d) => d.id === target.id);
+      onMove(dragId, parentId, index + (target.where === "after" ? 1 : 0));
     }
     endDrag();
   };
@@ -112,9 +132,9 @@ export function Sidebar({ spaceMenu, docs, selectedId, onSelect, onCreate, onArc
     return (
       <li key={doc.id}>
         <div
-          className={`tree-row${doc.id === selectedId ? " selected" : ""}${dropTarget === doc.id ? " drop-target" : ""}${
-            dragId === doc.id ? " dragging" : ""
-          }`}
+          className={`tree-row${doc.id === selectedId ? " selected" : ""}${
+            dropTarget !== "top" && dropTarget?.id === doc.id ? ` drop-${dropTarget.where}` : ""
+          }${dragId === doc.id ? " dragging" : ""}`}
           style={{ paddingLeft: 8 + depth * 14 }}
           onClick={() => onSelect(doc.id)}
           draggable
@@ -125,16 +145,16 @@ export function Sidebar({ spaceMenu, docs, selectedId, onSelect, onCreate, onArc
           }}
           onDragEnd={endDrag}
           onDragOver={(e) => {
-            if (!canDropInto(doc.id)) return;
+            const target = dropAt(e, doc);
+            if (!target) return;
             e.preventDefault();
             e.dataTransfer.dropEffect = "move";
-            setDropTarget(doc.id);
+            setDropTarget(target);
           }}
-          onDragLeave={() => setDropTarget((t) => (t === doc.id ? null : t))}
+          onDragLeave={() => setDropTarget((t) => (t !== "top" && t?.id === doc.id ? null : t))}
           onDrop={(e) => {
             e.preventDefault();
-            if (canDropInto(doc.id)) drop(doc.id);
-            else endDrag();
+            drop(dropAt(e, doc));
           }}
         >
           <button
@@ -194,7 +214,7 @@ export function Sidebar({ spaceMenu, docs, selectedId, onSelect, onCreate, onArc
           onDragLeave={() => setDropTarget((t) => (t === "top" ? null : t))}
           onDrop={(e) => {
             e.preventDefault();
-            drop(null);
+            drop("top");
           }}
         >
           Drop here to move to the top level

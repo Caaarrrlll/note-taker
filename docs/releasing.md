@@ -25,7 +25,7 @@ The key has no password (`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` is empty). `cargo 
 1. Bump the version in `apps/desktop/tauri.conf.json`, `package.json` and the root `Cargo.toml` (`[workspace.package]`). They must match.
 2. Commit, then tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 3. `release.yml` builds:
-   - Windows `.msi` + `.exe`
+   - Windows `.msi` + `.exe`, plus a portable `.zip` (exe + `portable.txt`)
    - Linux `.deb`, `.rpm` and AppImage
    - the `.sig` signatures and `latest.json` for the updater
    - the container image on GHCR
@@ -38,5 +38,6 @@ To go back to reviewing each release by hand, remove the `publish` job from `rel
 ## Which installs update themselves
 
 - **Windows:** both the NSIS `.exe` and the `.msi` update in place. The installer closes the app and runs in passive mode.
+- **Windows portable `.zip`:** doesn't update itself. The app sees `portable.txt` next to the exe and skips update checks, because the updater would run the installer and add a second, installed copy.
 - **Linux:** only the AppImage updates itself. `.deb` and `.rpm` installs update through a new package.
 - **v0.1.0** has no updater. Install v0.2.0 once by hand; it updates itself after that.

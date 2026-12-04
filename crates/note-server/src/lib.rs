@@ -460,6 +460,9 @@ struct TitleArgs {
 struct MoveArgs {
     id: Uuid,
     parent_id: Option<Uuid>,
+    /// Place among the new siblings; missing (older clients) = last.
+    #[serde(default)]
+    position: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -524,8 +527,8 @@ async fn dispatch(db: &DatabaseConnection, user: Uuid, command: &str, a: Value) 
             to_json(docs::archive_document(db, user, id).await?)
         }
         "move_document" => {
-            let MoveArgs { id, parent_id } = args(a)?;
-            to_json(DocumentResponse::from(docs::move_document(db, user, id, parent_id).await?))
+            let MoveArgs { id, parent_id, position } = args(a)?;
+            to_json(DocumentResponse::from(docs::move_document(db, user, id, parent_id, position).await?))
         }
         "list_archived_documents" => {
             let WorkspaceArg { workspace_id } = args(a)?;

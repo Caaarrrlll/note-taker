@@ -50,6 +50,8 @@ export interface Doc {
   workspaceId: string;
   parentId: string | null;
   isArchived: boolean;
+  /** Position among its siblings (ties: oldest first). */
+  sortOrder: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -203,7 +205,9 @@ export function spaceApi(spaceId: string) {
     updateDocumentTitle: (id: string, title: string) => call<Doc>("update_document_title", { id, title }),
     /** Archives the page and all nested pages; resolves to the archived IDs. */
     archiveDocument: (id: string) => call<string[]>("archive_document", { id }),
-    moveDocument: (id: string, parentId: string | null) => call<Doc>("move_document", { id, parentId }),
+    /** `position`: place among the new siblings (0 = first); omit for last. */
+    moveDocument: (id: string, parentId: string | null, position?: number) =>
+      call<Doc>("move_document", { id, parentId, position: position ?? null }),
 
     /** Trash: archived pages, most recently deleted first. */
     listArchivedDocuments: (workspaceId: string) => call<Doc[]>("list_archived_documents", { workspaceId }),

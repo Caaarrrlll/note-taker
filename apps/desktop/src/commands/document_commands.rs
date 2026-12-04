@@ -84,12 +84,14 @@ pub async fn move_document(
     space_id: String,
     id: Uuid,
     parent_id: Option<Uuid>,
+    position: Option<usize>,
 ) -> AppResult<DocumentResponse> {
     if let Some(remote) = spaces.remote(&space_id)? {
-        return remote.client.call("move_document", json!({ "id": id, "parentId": parent_id })).await;
+        let args = json!({ "id": id, "parentId": parent_id, "position": position });
+        return remote.client.call("move_document", args).await;
     }
     let space = spaces.open(&space_id).await?;
-    Ok(document_service::move_document(&space.db, space.user_id, id, parent_id).await?.into())
+    Ok(document_service::move_document(&space.db, space.user_id, id, parent_id, position).await?.into())
 }
 
 /// Pages in the trash (archived), most recently deleted first.

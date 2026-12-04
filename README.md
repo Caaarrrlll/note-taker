@@ -7,7 +7,7 @@ A block-based notes app in the style of Notion, for the desktop and the browser.
 ## Features
 
 - **Block editor:** headings, lists, checklists, tables, code, quotes and more. Type `/` for the menu, and `/page` to add a page inside the current one.
-- **Nested pages:** a page tree in the sidebar. Drag a page onto another to move it inside, and links between pages keep working.
+- **Nested pages:** a page tree in the sidebar. Drag a page onto another to move it inside, or onto its top or bottom edge to reorder. Links between pages keep working.
 - **Trash:** deleted pages can be restored, or removed for good.
 - **Spaces:** separate sets of notes, such as Work, Personal and School. Each has its own storage, and `Ctrl+1`–`Ctrl+9` switch between them.
 - **Autosave:** every change saves on its own, and pending saves finish before the window closes.
@@ -35,6 +35,7 @@ Download the latest version from the [releases page](https://github.com/Caaarrrl
 | System | File |
 |---|---|
 | Windows | `…_x64-setup.exe` (or the `.msi`) |
+| Windows, no install | `…_x64-portable.zip`: unzip and run `Note Taker.exe` (doesn't update itself) |
 | Linux, any distribution | `….AppImage` (updates itself) |
 | Debian / Ubuntu | `….deb` |
 | Fedora / openSUSE | `….rpm` |

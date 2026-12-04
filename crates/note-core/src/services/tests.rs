@@ -362,17 +362,50 @@ async fn moving_pages_and_cycle_protection() {
     let c = create_document(&db, user, ws.id, "C", Some(b.id)).await.unwrap();
 
     // Into itself or into its own descendant: rejected.
-    assert!(matches!(move_document(&db, user, a.id, Some(a.id)).await, Err(AppError::Invalid(_))));
-    assert!(matches!(move_document(&db, user, a.id, Some(c.id)).await, Err(AppError::Invalid(_))));
+    assert!(matches!(move_document(&db, user, a.id, Some(a.id), None).await, Err(AppError::Invalid(_))));
+    assert!(matches!(move_document(&db, user, a.id, Some(c.id), None).await, Err(AppError::Invalid(_))));
 
     // To top level, then under a sibling: allowed.
-    assert_eq!(move_document(&db, user, c.id, None).await.unwrap().parent_id, None);
-    assert_eq!(move_document(&db, user, a.id, Some(c.id)).await.unwrap().parent_id, Some(c.id));
+    assert_eq!(move_document(&db, user, c.id, None, None).await.unwrap().parent_id, None);
+    assert_eq!(move_document(&db, user, a.id, Some(c.id), None).await.unwrap().parent_id, Some(c.id));
 
     // Across workspaces: rejected.
     let ws2 = create_workspace(&db, user, "Second").await.unwrap();
     let elsewhere = create_document(&db, user, ws2.id, "Elsewhere", None).await.unwrap();
-    assert!(matches!(move_document(&db, user, b.id, Some(elsewhere.id)).await, Err(AppError::Invalid(_))));
+    assert!(matches!(move_document(&db, user, b.id, Some(elsewhere.id), None).await, Err(AppError::Invalid(_))));
+}
+
+#[tokio::test]
+async fn pages_keep_a_manual_order() {
+    let db = test_db().await;
+    let (user, ws) = seed_workspace(&db).await;
+    let titles = |docs: Vec<documents::Model>, parent: Option<Uuid>| {
+        docs.into_iter().filter(|d| d.parent_id == parent).map(|d| d.title).collect::<Vec<_>>()
+    };
+
+    let a = create_document(&db, user, ws.id, "A", None).await.unwrap();
+    let b = create_document(&db, user, ws.id, "B", None).await.unwrap();
+    let c = create_document(&db, user, ws.id, "C", None).await.unwrap();
+    assert_eq!((a.sort_order, b.sort_order, c.sort_order), (0, 1, 2), "new pages go last");
+
+    // C to the front, then A to the end (None = last).
+    move_document(&db, user, c.id, None, Some(0)).await.unwrap();
+    assert_eq!(titles(list_documents(&db, user, ws.id).await.unwrap(), None), ["C", "A", "B"]);
+    move_document(&db, user, a.id, None, None).await.unwrap();
+    assert_eq!(titles(list_documents(&db, user, ws.id).await.unwrap(), None), ["C", "B", "A"]);
+
+    // Into another page at a position; a position past the end means last.
+    let x = create_document(&db, user, ws.id, "X", Some(c.id)).await.unwrap();
+    move_document(&db, user, a.id, Some(c.id), Some(0)).await.unwrap();
+    move_document(&db, user, b.id, Some(c.id), Some(99)).await.unwrap();
+    let all = list_documents(&db, user, ws.id).await.unwrap();
+    assert_eq!(titles(all.clone(), Some(c.id)), ["A", "X", "B"]);
+    assert_eq!(titles(all, None), ["C"]);
+    assert_eq!(get_owned_document(&db, user, x.id).await.unwrap().sort_order, 1);
+
+    // A new child goes after the existing ones.
+    create_document(&db, user, ws.id, "Y", Some(c.id)).await.unwrap();
+    assert_eq!(titles(list_documents(&db, user, ws.id).await.unwrap(), Some(c.id)), ["A", "X", "B", "Y"]);
 }
 
 #[tokio::test]

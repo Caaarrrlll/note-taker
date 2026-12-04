@@ -9,7 +9,8 @@ import { Trash } from "./Trash";
 
 const lastPageKey = (spaceId: string) => `lastPageId:${spaceId}`;
 
-const byCreatedAt = (a: Doc, b: Doc) => Date.parse(a.createdAt) - Date.parse(b.createdAt);
+/** Sidebar order: manual position, then oldest first. */
+const byOrder = (a: Doc, b: Doc) => a.sortOrder - b.sortOrder || Date.parse(a.createdAt) - Date.parse(b.createdAt);
 
 interface SpaceViewProps {
   space: Space;
@@ -86,15 +87,17 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
   );
 
   const movePage = useCallback(
-    async (id: string, parentId: string | null) => {
+    async (id: string, parentId: string | null, position?: number) => {
+      if (!workspace) return;
       try {
-        const moved = await api.moveDocument(id, parentId);
-        setDocs((prev) => prev.map((d) => (d.id === id ? moved : d)));
+        await api.moveDocument(id, parentId, position);
+        // Siblings were renumbered too: reload the list.
+        setDocs(await api.listDocuments(workspace.id));
       } catch (e) {
         reportError(e);
       }
     },
-    [api, reportError],
+    [api, workspace, reportError],
   );
 
   const archivePage = useCallback(
@@ -116,7 +119,7 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
   // Put restored pages back into the list (in creation order, like a fresh load).
   const addRestored = useCallback((restored: Doc[]) => {
     const ids = new Set(restored.map((d) => d.id));
-    setDocs((prev) => [...prev.filter((d) => !ids.has(d.id)), ...restored].sort(byCreatedAt));
+    setDocs((prev) => [...prev.filter((d) => !ids.has(d.id)), ...restored].sort(byOrder));
   }, []);
 
   const restorePage = useCallback(

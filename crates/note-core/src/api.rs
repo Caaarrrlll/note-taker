@@ -43,6 +43,7 @@ pub struct DocumentResponse {
     pub workspace_id: Uuid,
     pub parent_id: Option<Uuid>,
     pub is_archived: bool,
+    pub sort_order: i32,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -55,6 +56,7 @@ impl From<documents::Model> for DocumentResponse {
             workspace_id: m.workspace_id,
             parent_id: m.parent_id,
             is_archived: m.is_archived,
+            sort_order: m.sort_order,
             created_at: m.created_at,
             updated_at: m.updated_at,
         }

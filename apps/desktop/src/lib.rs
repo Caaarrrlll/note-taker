@@ -35,6 +35,16 @@ fn show_fatal_errors() {
     }));
 }
 
+/// The portable .zip ships a `portable.txt` next to the exe. That build doesn't
+/// update itself: the updater would run the installer and add a second, installed copy.
+#[tauri::command]
+fn is_portable() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("portable.txt").exists()))
+        .unwrap_or(false)
+}
+
 pub fn run() {
     show_fatal_errors();
     // TLS for remote spaces (reqwest is built without a default crypto provider).
@@ -60,6 +70,7 @@ pub fn run() {
             commands::create_remote_space,
             commands::update_remote_space,
             commands::move_space_to_remote,
+            is_portable,
             commands::get_current_user,
             commands::list_workspaces,
             commands::create_workspace,

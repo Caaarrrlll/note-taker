@@ -2,6 +2,7 @@
 // *published* GitHub release and must be signed with the release key.
 import { useCallback, useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 
@@ -24,6 +25,12 @@ export function useUpdater() {
     if (IS_WEB) return;
     if (manual) setState({ kind: "checking" });
     try {
+      if (await invoke<boolean>("is_portable")) {
+        // Portable .zip: no self-update, so only answer when asked.
+        const message = "This portable version doesn't update itself. Download the new .zip from the releases page.";
+        setState(manual ? { kind: "error", during: "check", message } : { kind: "idle" });
+        return;
+      }
       const update = await check();
       if (update) {
         setState({ kind: "available", update });
