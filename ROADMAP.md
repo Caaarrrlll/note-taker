@@ -115,18 +115,24 @@ Move all data from one backend to another, for example from a local SQLite file 
 - [x] "Page" item in the `/` menu: creates a nested page and inserts a live link block to it (`pageLink`)
 - [x] Deleting a `pageLink` block moves its subpage to the trash. Undo, or pasting the link back, restores it.
 - [x] Pending saves (content and title) finish before the window closes (`onCloseRequested` + `pendingSaves.ts`, 3 s timeout)
-- [ ] Move pages in the sidebar (drag and drop, uses `move_document`)
+- [x] Move pages in the sidebar (drag and drop, uses `move_document`) _(drop onto a page to nest it; a strip at the bottom moves it back to the top level. Order among siblings is by creation date; there's no manual ordering yet)_
 - [ ] Settings screen: per-space storage (see Phase 6)
 - [ ] Frontend tests (Vitest + mocked `invoke`)
 
 ## Phase 5: Quality of life
 
 - [ ] Full-text search. Needs a separate implementation per backend: Postgres `tsvector`, SQLite FTS5, MySQL `FULLTEXT`.
-- [ ] Drag and drop for blocks and pages
+- [x] Drag and drop for blocks and pages _(blocks: BlockNote's drag handle; pages: sidebar. The desktop window has Tauri's file-drop handler off (`dragDropEnabled: false`), which on Windows otherwise blocks drag and drop inside the page)_
 - [x] Trash panel: restore, or delete forever (two-step). The sidebar trash icon moves a page to the trash in one click.
 - [ ] Keyboard shortcuts
-- [ ] Light and dark theme
+- [x] Light and dark theme _(follows the OS by default; space menu → Theme: System / Light / Dark, saved per device)_
 - [ ] Markdown import and export
+- [ ] Obsidian import: pick a vault folder and import it into a space (builds on Markdown import)
+  - Folders become pages, with their notes nested inside; a note and a folder with the same name merge into one page
+  - `[[Note]]` and `[[Note|alias]]` wikilinks become page links, resolved by note name after every page exists (unresolved links stay as plain text)
+  - YAML frontmatter is dropped from the content (tags/properties kept as a line of text until pages have properties)
+  - Callouts (`> [!note]`) become quotes; `![[embeds]]` and attachments wait for images/file attachments (stretch), and are listed in an import report instead
+  - Imports into an empty space, or into a new top-level page, so nothing existing is overwritten; a report shows pages created and anything skipped
 
 ## Phase 6: Spaces (Work / Personal / School)
 
@@ -273,7 +279,8 @@ Run the same app in a browser, served from one container on a home server (e.g. 
 
 - [x] Resolve D6 (shared DB security) and D2 (auth) _(web app has real login; desktop clients reach shared data only through `note-server` with revocable device tokens, never with DB credentials)_
 - [x] LICENSE: GPL-3.0-or-later
-- [ ] README, screenshots and a contributing guide
+- [x] README with a screenshot
+- [ ] Contributing guide
 - [x] App icon set (source: `apps/desktop/icons/app-icon.svg`, regenerate with `cargo make icons`)
 - [x] Bundling: Windows `.msi` + NSIS `.exe` (verified locally), Linux `.deb` + `.rpm` + AppImage (built in CI)
 - [x] Release workflow (`.github/workflows/release.yml`): push a `v*` tag to build Windows and Linux installers into a draft GitHub release, which is published once every build has passed.

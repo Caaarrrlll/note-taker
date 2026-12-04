@@ -1,16 +1,52 @@
 import { useEffect, useState } from "react";
 
-/** "light" | "dark", following the OS setting live. */
-export function useColorScheme(): "light" | "dark" {
-  const query = "(prefers-color-scheme: dark)";
-  const [dark, setDark] = useState(() => window.matchMedia(query).matches);
+export type ThemeChoice = "system" | "light" | "dark";
+
+const THEME_KEY = "theme";
+const THEME_EVENT = "note-taker-theme";
+const DARK_QUERY = "(prefers-color-scheme: dark)";
+
+export function getThemeChoice(): ThemeChoice {
+  const saved = storage.get(THEME_KEY);
+  return saved === "light" || saved === "dark" ? saved : "system";
+}
+
+/** Put the choice on <html data-theme> (styles.css reads it); "system" leaves it to the OS. */
+export function applyTheme(choice: ThemeChoice) {
+  if (choice === "system") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = choice;
+}
+
+/** Save and apply a theme choice (this device only). */
+export function setThemeChoice(choice: ThemeChoice) {
+  storage.set(THEME_KEY, choice);
+  applyTheme(choice);
+  window.dispatchEvent(new Event(THEME_EVENT));
+}
+
+/** The saved theme choice, updated when it changes. */
+export function useThemeChoice(): ThemeChoice {
+  const [choice, setChoice] = useState(getThemeChoice);
   useEffect(() => {
-    const mql = window.matchMedia(query);
-    const onChange = (e: MediaQueryListEvent) => setDark(e.matches);
+    const onChange = () => setChoice(getThemeChoice());
+    window.addEventListener(THEME_EVENT, onChange);
+    return () => window.removeEventListener(THEME_EVENT, onChange);
+  }, []);
+  return choice;
+}
+
+/** "light" | "dark": the theme choice, or the OS setting (live) for "system". */
+export function useColorScheme(): "light" | "dark" {
+  const choice = useThemeChoice();
+  const [osDark, setOsDark] = useState(() => window.matchMedia(DARK_QUERY).matches);
+  useEffect(() => {
+    const mql = window.matchMedia(DARK_QUERY);
+    const onChange = (e: MediaQueryListEvent) => setOsDark(e.matches);
     mql.addEventListener("change", onChange);
     return () => mql.removeEventListener("change", onChange);
   }, []);
-  return dark ? "dark" : "light";
+  if (choice !== "system") return choice;
+  return osDark ? "dark" : "light";
 }
 
 /** localStorage that never throws (it can be unavailable). */

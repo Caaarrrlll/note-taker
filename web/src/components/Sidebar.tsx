@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 
 import type { Doc, Space } from "../api";
+import { setThemeChoice, useThemeChoice, type ThemeChoice } from "../hooks";
+
+const NEXT_THEME: Record<ThemeChoice, ThemeChoice> = { system: "light", light: "dark", dark: "system" };
+const THEME_LABEL: Record<ThemeChoice, string> = { system: "System", light: "Light", dark: "Dark" };
 
 /** What the space switcher at the top of the sidebar needs. */
 export interface SpaceMenu {
@@ -27,11 +31,18 @@ interface SidebarProps {
   onSelect: (id: string) => void;
   onCreate: (parentId: string | null) => void;
   onArchive: (id: string) => void;
+  /** Drag and drop: put page `id` inside `parentId` (null: top level). */
+  onMove: (id: string, parentId: string | null) => void;
   onOpenTrash: () => void;
 }
 
-export function Sidebar({ spaceMenu, docs, selectedId, onSelect, onCreate, onArchive, onOpenTrash }: SidebarProps) {
+/** Where a dragged page would land: inside a page, or at the top level. */
+type DropTarget = string | "top" | null;
+
+export function Sidebar({ spaceMenu, docs, selectedId, onSelect, onCreate, onArchive, onMove, onOpenTrash }: SidebarProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTarget>(null);
 
   const { roots, children, byId } = useMemo(() => {
     const byId = new Map(docs.map((d) => [d.id, d]));
@@ -62,6 +73,31 @@ export function Sidebar({ spaceMenu, docs, selectedId, onSelect, onCreate, onArc
     if (ancestors.length) setExpanded((prev) => new Set([...prev, ...ancestors]));
   }, [selectedId, byId]);
 
+  /** Can the dragged page go inside `targetId`? Not into itself, its own subtree, or where it already is. */
+  const canDropInto = (targetId: string) => {
+    if (!dragId || targetId === dragId || byId.get(dragId)?.parentId === targetId) return false;
+    let cursor: string | null | undefined = targetId;
+    while (cursor) {
+      if (cursor === dragId) return false;
+      cursor = byId.get(cursor)?.parentId;
+    }
+    return true;
+  };
+  const draggedIsNested = Boolean(dragId && byId.get(dragId)?.parentId);
+
+  const endDrag = () => {
+    setDragId(null);
+    setDropTarget(null);
+  };
+
+  const drop = (parentId: string | null) => {
+    if (dragId) {
+      onMove(dragId, parentId);
+      if (parentId) setExpanded((prev) => new Set(prev).add(parentId));
+    }
+    endDrag();
+  };
+
   const toggle = (id: string) =>
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -76,9 +112,30 @@ export function Sidebar({ spaceMenu, docs, selectedId, onSelect, onCreate, onArc
     return (
       <li key={doc.id}>
         <div
-          className={`tree-row${doc.id === selectedId ? " selected" : ""}`}
+          className={`tree-row${doc.id === selectedId ? " selected" : ""}${dropTarget === doc.id ? " drop-target" : ""}${
+            dragId === doc.id ? " dragging" : ""
+          }`}
           style={{ paddingLeft: 8 + depth * 14 }}
           onClick={() => onSelect(doc.id)}
+          draggable
+          onDragStart={(e) => {
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", doc.title || "Untitled");
+            setDragId(doc.id);
+          }}
+          onDragEnd={endDrag}
+          onDragOver={(e) => {
+            if (!canDropInto(doc.id)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            setDropTarget(doc.id);
+          }}
+          onDragLeave={() => setDropTarget((t) => (t === doc.id ? null : t))}
+          onDrop={(e) => {
+            e.preventDefault();
+            if (canDropInto(doc.id)) drop(doc.id);
+            else endDrag();
+          }}
         >
           <button
             className={`icon-button chevron${isOpen ? " open" : ""}${kids.length ? "" : " empty"}`}
@@ -126,9 +183,27 @@ export function Sidebar({ spaceMenu, docs, selectedId, onSelect, onCreate, onArc
     <nav className="sidebar">
       <SpaceSwitcher menu={spaceMenu} />
       <ul className="tree">{roots.map((d) => renderItem(d, 0))}</ul>
-      <button className="new-page-button" onClick={() => onCreate(null)}>
-        <PlusIcon /> New page
-      </button>
+      {draggedIsNested ? (
+        <div
+          className={`top-level-drop${dropTarget === "top" ? " drop-target" : ""}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            setDropTarget("top");
+          }}
+          onDragLeave={() => setDropTarget((t) => (t === "top" ? null : t))}
+          onDrop={(e) => {
+            e.preventDefault();
+            drop(null);
+          }}
+        >
+          Drop here to move to the top level
+        </div>
+      ) : (
+        <button className="new-page-button" onClick={() => onCreate(null)}>
+          <PlusIcon /> New page
+        </button>
+      )}
       <div className="sidebar-footer">
         <button className="new-page-button" onClick={onOpenTrash}>
           <TrashIcon /> Trash
@@ -140,6 +215,7 @@ export function Sidebar({ spaceMenu, docs, selectedId, onSelect, onCreate, onArc
 
 function SpaceSwitcher({ menu }: { menu: SpaceMenu }) {
   const [open, setOpen] = useState(false);
+  const theme = useThemeChoice();
 
   // Close the menu on any outside click.
   useEffect(() => {
@@ -195,6 +271,15 @@ function SpaceSwitcher({ menu }: { menu: SpaceMenu }) {
               <GearIcon /> Space settings…
             </button>
           )}
+          <button
+            role="menuitem"
+            className="space-menu-item"
+            title="Switch between System, Light and Dark (this device only)"
+            // Stays open so the next click cycles on.
+            onClick={() => setThemeChoice(NEXT_THEME[theme])}
+          >
+            <ThemeIcon /> Theme: {THEME_LABEL[theme]}
+          </button>
           {menu.onCheckForUpdates && (
             <button role="menuitem" className="space-menu-item" onClick={() => choose(menu.onCheckForUpdates!)}>
               <DownloadIcon /> Check for updates…
@@ -258,6 +343,15 @@ function GearIcon() {
         d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"
         strokeLinecap="round"
       />
+    </svg>
+  );
+}
+
+function ThemeIcon() {
+  return (
+    <svg {...iconProps} aria-hidden="true">
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" stroke="none" />
     </svg>
   );
 }
