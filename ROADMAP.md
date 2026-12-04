@@ -127,6 +127,12 @@ Move all data from one backend to another, for example from a local SQLite file 
 - [ ] Keyboard shortcuts
 - [x] Light and dark theme _(follows the OS by default; space menu → Theme: System / Light / Dark, saved per device)_
 - [ ] Markdown import and export
+- [ ] Obsidian import: pick a vault folder and import it into a space (builds on Markdown import)
+  - Folders become pages, with their notes nested inside; a note and a folder with the same name merge into one page
+  - `[[Note]]` and `[[Note|alias]]` wikilinks become page links, resolved by note name after every page exists (unresolved links stay as plain text)
+  - YAML frontmatter is dropped from the content (tags/properties kept as a line of text until pages have properties)
+  - Callouts (`> [!note]`) become quotes; `![[embeds]]` and attachments wait for images/file attachments (stretch), and are listed in an import report instead
+  - Imports into an empty space, or into a new top-level page, so nothing existing is overwritten; a report shows pages created and anything skipped
 
 ## Phase 6: Spaces (Work / Personal / School)
 
