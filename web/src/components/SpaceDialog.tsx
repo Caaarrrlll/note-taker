@@ -46,6 +46,8 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  // Web: removing deletes the workspace and its pages, so the name must be typed first.
+  const [confirmName, setConfirmName] = useState("");
   // Which "Move to …" form is open on an existing file or database-server space.
   const [moving, setMoving] = useState<"server" | "remote" | null>(null);
   const [moveReport, setMoveReport] = useState<string | null>(null);
@@ -517,10 +519,20 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
               <span className="dialog-footer-start">
                 {confirmRemove ? (
                   <>
+                    {IS_WEB && (
+                      <input
+                        aria-label="Type the space's name to confirm"
+                        placeholder={space.name}
+                        value={confirmName}
+                        spellCheck={false}
+                        autoComplete="off"
+                        onChange={(e) => setConfirmName(e.target.value)}
+                      />
+                    )}
                     <button
                       type="button"
                       className="danger-button"
-                      disabled={busy}
+                      disabled={busy || (IS_WEB && confirmName.trim() !== space.name)}
                       onClick={() =>
                         run(async () => {
                           await spacesApi.remove(space.id);
@@ -530,7 +542,14 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
                     >
                       Remove space
                     </button>
-                    <button type="button" className="text-button" onClick={() => setConfirmRemove(false)}>
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => {
+                        setConfirmRemove(false);
+                        setConfirmName("");
+                      }}
+                    >
                       Cancel
                     </button>
                   </>
@@ -553,9 +572,12 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
             </button>
           </footer>
           {space && confirmRemove && (
-            <p className="hint">
-              The space disappears from the list. Its data stays where it is (the file on disk, or the database on the
-              server) and can be opened again.
+            <p className={IS_WEB ? "warning" : "hint"}>
+              {IS_WEB
+                ? "This deletes the space and all its pages, including the trash, from the server. It can't be undone. Type the space's name to confirm."
+                : isRemoteSpace
+                  ? "The space disappears from this computer and the computer is signed out. The notes stay on the Note Taker server; remove them in the web app."
+                  : "The space disappears from the list. Its data stays where it is (the file on disk, or the database on the server) and can be opened again."}
             </p>
           )}
         </form>

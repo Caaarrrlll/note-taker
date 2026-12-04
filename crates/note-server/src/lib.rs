@@ -438,6 +438,12 @@ struct DocumentArg {
 }
 
 #[derive(Deserialize)]
+struct RenameArgs {
+    id: Uuid,
+    name: String,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SaveBlocksArgs {
     document_id: Uuid,
@@ -455,6 +461,15 @@ async fn dispatch(db: &DatabaseConnection, user: Uuid, command: &str, a: Value) 
         "create_workspace" => {
             let NameArg { name } = args(a)?;
             to_json(WorkspaceResponse::from(workspace_service::create_workspace(db, user, &name).await?))
+        }
+        "rename_workspace" => {
+            let RenameArgs { id, name } = args(a)?;
+            to_json(WorkspaceResponse::from(workspace_service::rename_workspace(db, user, id, &name).await?))
+        }
+        "delete_workspace" => {
+            let IdArg { id } = args(a)?;
+            workspace_service::delete_workspace(db, user, id).await?;
+            Ok(Value::Null)
         }
 
         "list_documents" => {

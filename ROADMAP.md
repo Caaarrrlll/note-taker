@@ -169,14 +169,14 @@ _Status: local SQLite spaces work (switcher, new/settings/remove, choose or move
 - [x] Edit a server space's connection later (new host or password); an empty password keeps the saved one
 - [x] `note-server` creates its own database on start too (`CREATE_DATABASE`, default on)
 - [x] Database name chosen per person (placeholder `surname-firstname-notes-db`, no auto-suggestion), checked live as you type: invalid characters are named, and Test/Create stay disabled until it's valid
-- [ ] Docs/hint for shared servers: a distinct name keeps data apart but not private. Real separation needs one database user per person (often needs the server admin at work); otherwise use remote spaces via `note-server`. Documented in `docs/database.md`.
+- [x] Docs/hint for shared servers: a distinct name keeps data apart but not private. Real separation needs one database user per person (often needs the server admin at work); otherwise use remote spaces via `note-server`. Documented in `docs/database.md`.
 
 **Remote spaces** (a desktop space on your Note Taker server)
 - [x] New space → **Note Taker server**: address, email, password; links the server workspace named like the space (created if missing)
 - [x] Web app: the account's workspaces are its spaces (switcher + New space), so a remote space shows up in the browser under the same name
 - [x] Signed out (device removed or token gone): the space says so and Space settings → Sign in again restores it
 - [x] Space settings → **Move to Note Taker server…** for file and database-server spaces: signs in, copies every page (tree, trash, page links remapped to the new page IDs) into the empty server workspace named like the space, checks page and block counts, then switches the space; the old file/database is kept. This is how a space becomes reachable over the internet without exposing the database.
-- [ ] Rename/remove server workspaces from the web app
+- [x] Rename/remove server workspaces from the web app _(Space settings in the web app; removing deletes the workspace with its pages after typing its name; the last one can't be removed. Renaming a remote space on the desktop renames the server workspace too)_
 
 **Moving a space between storages**
 - [x] "Move to server" / "Move to local file" in space settings, using the Phase 2 transfer tool's library code _(database servers; Note Taker server via "Move to Note Taker server…" above)_

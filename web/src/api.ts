@@ -140,9 +140,14 @@ export const spacesApi = {
     const ws = await invoke<Workspace>("create_workspace", { name });
     return { id: ws.id, name: ws.name, color };
   },
-  update: (id: string, name: string, color: string) => invoke<Space>("update_space", { id, name, color }),
-  /** Removes the space from the list; its file stays on disk. */
-  remove: (id: string) => invoke<void>("remove_space", { id }),
+  /** Desktop: name and colour (a remote space's server workspace is renamed too). Web: renames the workspace. */
+  update: async (id: string, name: string, color: string): Promise<Space> => {
+    if (!IS_WEB) return invoke<Space>("update_space", { id, name, color });
+    const ws = await invoke<Workspace>("rename_workspace", { id, name });
+    return { id: ws.id, name: ws.name, color };
+  },
+  /** Desktop: removes the space from the list; its data stays where it is. Web: deletes the workspace and its pages. */
+  remove: (id: string) => (IS_WEB ? invoke<void>("delete_workspace", { id }) : invoke<void>("remove_space", { id })),
   /** Copies the file to `path`, verifies it and switches to it; the old file is kept. */
   moveFile: (id: string, path: string) => invoke<Space>("move_space_file", { id, path }),
 

@@ -205,6 +205,32 @@ async fn workspaces_are_scoped_to_their_owner() {
     assert!(matches!(create_workspace(&db, user, "   ").await, Err(AppError::Invalid(_))));
 }
 
+#[tokio::test]
+async fn workspaces_rename_and_delete() {
+    let db = test_db().await;
+    let (user, ws) = seed_workspace(&db).await;
+    let (other, _) = seed_workspace(&db).await;
+
+    let renamed = rename_workspace(&db, user, ws.id, "  School ").await.unwrap();
+    assert_eq!(renamed.name, "School");
+    assert!(matches!(rename_workspace(&db, user, ws.id, " ").await, Err(AppError::Invalid(_))));
+    assert!(matches!(rename_workspace(&db, other, ws.id, "Mine").await, Err(AppError::NotFound(_))));
+
+    // The only workspace stays.
+    assert!(matches!(delete_workspace(&db, user, ws.id).await, Err(AppError::Invalid(_))));
+
+    let second = create_workspace(&db, user, "Work").await.unwrap();
+    let root = create_document(&db, user, second.id, "Root", None).await.unwrap();
+    let child = create_document(&db, user, second.id, "Child", Some(root.id)).await.unwrap();
+    save_document_blocks(&db, user, child.id, vec![block(None, "paragraph", "x")]).await.unwrap();
+    archive_document(&db, user, root.id).await.unwrap();
+
+    assert!(matches!(delete_workspace(&db, other, second.id).await, Err(AppError::NotFound(_))));
+    delete_workspace(&db, user, second.id).await.unwrap();
+    assert_eq!(list_user_workspaces(&db, user).await.unwrap().len(), 1);
+    assert!(documents::Entity::find_by_id(child.id).one(&db).await.unwrap().is_none());
+}
+
 // ------------------------------------------------------------------- documents
 
 #[tokio::test]
