@@ -13,11 +13,11 @@ Status key: `[x]` done · `[~]` partial · `[ ]` not started
 | # | Question | Decision / options | Notes |
 |---|---|---|---|
 | D1 | Database | **Decided:** local SQLite by default, with a connector for an existing PostgreSQL or MySQL/MariaDB server. The app never starts DB servers. | Done in Phase 1. |
-| D2 | Auth / users | **Decided:** one automatic local user for the desktop app. Login scaffolding (session, argon2, register/login services) is built and tested, but has no UI yet. | The web version (Phase 7) requires real login. |
+| D2 | Auth / users | **Decided:** one automatic local user for the desktop app's own spaces. Real login (argon2, sessions, device tokens) lives in the web app / `note-server` (Phase 7). | The web version (Phase 7) requires real login. |
 | D3 | Frontend stack | **Decided:** React + TypeScript + Vite | |
 | D4 | Editor | **Decided:** BlockNote (core is MPL-2.0. Its GPL-3.0 `xl-*` packages are compatible now that the app is GPL-3.0.) | |
 | D5 | Block storage | **Decided:** one row per top-level block holding BlockNote's JSON. The whole page is saved at once and diffed against stored rows. | |
-| D6 | Shared server DB security | **Leaning:** the Phase 7 web server *is* the API in front of the DB | If several people point the desktop app directly at one DB, each client holds DB credentials and could read everyone's data. With the web server, only the server holds the credentials and users sign in. The desktop app could later connect to that server too (see D8). |
+| D6 | Shared server DB security | **Decided:** the Phase 7 web server *is* the API in front of the DB; shared use goes through remote spaces (D8) | If several people point the desktop app directly at one DB, each client holds DB credentials and could read everyone's data. With the web server, only the server holds the credentials and users sign in. The desktop app could later connect to that server too (see D8). |
 | D7 | Web API style | Open: JSON-over-HTTP that mirrors the Tauri commands (recommended) · GraphQL · tRPC-style | Mirroring the commands keeps one service layer and lets `src/api.ts` switch transport (Tauri `invoke` vs `fetch`) with no UI changes. |
 | D8 | Desktop ↔ web server | **Decided (2026-11-22):** remote mode. A desktop space can point at a self-hosted `note-server` over HTTPS instead of at a database. | One set of notes on every device without sync. Works from restricted networks (work laptops with their own VPN, hotel and office Wi-Fi), where database ports are normally blocked and only HTTPS gets out. The device never holds database credentials, only a revocable token (D6). |
 | D11 | Space storage kinds | **Decided (2026-11-22):** `sqlite` (local file) · `remote` (HTTPS URL of a `note-server` + device token) · direct server DB (`postgres://`, `mysql://`) kept for development and trusted local networks only | `remote` is the normal way to put a space on a server. A direct DB connection means the client holds DB credentials and the database port has to be reachable, so it's not offered for use over the internet. |
@@ -215,7 +215,7 @@ Goal: with no network (or the server unreachable), a remote space still shows th
 Run the same app in a browser, served from one container on a home server (e.g. **Unraid**) at a web URL. The React frontend already runs in a browser. What's missing is an HTTP server around the existing Rust services, and real authentication.
 
 **Architecture**
-- [ ] Monorepo (D12): one repository, one Cargo workspace plus the frontend package. Proposed layout:
+- [x] Monorepo (D12): one repository, one Cargo workspace plus the frontend package. Proposed layout:
 
   ```
   note-taker/
@@ -257,26 +257,27 @@ Run the same app in a browser, served from one container on a home server (e.g. 
 - [x] Multi-stage `Dockerfile`: Node builds the frontend, Rust builds `note-server`, and a slim runtime image (non-root user) contains just the binary and static files
 - [x] Configuration via environment variables: `DATABASE_URL` (defaults to SQLite at `/data/notes.db`), `PORT`, `PUBLIC_URL`, `REGISTRATION`, `SESSION_TTL` _(`SESSION_TTL_DAYS`, `COOKIE_SECURE`, `DATA_DIR`; `PUBLIC_URL` turned out unnecessary)_
 - [x] `/data` volume for the SQLite database (and attachments later)
-- [x] GitHub Actions: build and push the image to GHCR (`ghcr.io/caaarrrlll/note-taker`) on version tags, for `linux/amd64` (plus `arm64` if cheap) _(`release.yml` on `v*` tags, linux/amd64 only; first real run on the next tag)_
+- [x] GitHub Actions: build and push the image to GHCR (`ghcr.io/caaarrrlll/note-taker`) on version tags, for `linux/amd64` (plus `arm64` if cheap) _(`release.yml` on `v*` tags, linux/amd64 only; runs on every release)_
 - [x] Unraid Community Applications template (XML): port, `/mnt/user/appdata/note-taker` → `/data`, environment variables _(`deploy/unraid/note-taker.xml`, runs as 99:100)_
 - [x] Docs: running behind a reverse proxy with HTTPS (Caddy / SWAG / Nginx Proxy Manager / Traefik), and trusting `X-Forwarded-*` headers only from the proxy _(`docs/self-hosting.md`; the server reads no `X-Forwarded-*` headers)_
 - [x] Docs, network exposure: publish **only** the proxy's HTTPS port. The database stays on the server's private network and its port is never forwarded or published; only `note-server` connects to it, with its own database user. Clients (browser and desktop remote mode) need nothing but HTTPS, so they work from networks that block everything else.
 - [x] Docs: backups (copy the SQLite file, or use a Postgres/MariaDB container on the same server via `DATABASE_URL`)
 
 **Tests**
-- [x] HTTP API integration tests (auth required, ownership enforced, cookie flags, device token create/use/revoke) _(9 tests in `note-server`; device tokens not built yet)_ _(10 tests in `note-server`, incl. device sign-in, use, revoke, self sign-out and the shared login limit)_
+- [x] HTTP API integration tests (auth required, ownership enforced, cookie flags, device token create/use/revoke) _(10 tests in `note-server`, incl. device sign-in, use, revoke, self sign-out and the shared login limit)_
 - [x] Desktop remote-mode tests against a test server: open, edit and save a page in a remote space; a revoked token gives a clear "signed out" state _(desktop test against an in-process note-server: sign in, link workspace, page and blocks round trip, sign-out gives `unauthenticated`)_
 - [x] CI: build the container image on every PR, and smoke-test `/healthz` and login _(`docker` job: build, then smoke-test health, setup, an authenticated call and the web app)_
 
 ## Phase 8: Going public
 
-- [ ] Resolve D6 (shared DB security) and D2 (auth). Phase 7 covers most of this.
+- [x] Resolve D6 (shared DB security) and D2 (auth) _(web app has real login; desktop clients reach shared data only through `note-server` with revocable device tokens, never with DB credentials)_
 - [x] LICENSE: GPL-3.0-or-later
 - [ ] README, screenshots and a contributing guide
-- [x] App icon set (source: `src-tauri/icons/app-icon.svg`, regenerate with `cargo make icons`)
+- [x] App icon set (source: `apps/desktop/icons/app-icon.svg`, regenerate with `cargo make icons`)
 - [x] Bundling: Windows `.msi` + NSIS `.exe` (verified locally), Linux `.deb` + `.rpm` + AppImage (built in CI)
-- [x] Release workflow (`.github/workflows/release.yml`): push a `v*` tag to build Windows and Linux installers into a draft GitHub release. v0.1.0 built successfully.
+- [x] Release workflow (`.github/workflows/release.yml`): push a `v*` tag to build Windows and Linux installers into a draft GitHub release, which is published once every build has passed.
 - [x] Bundle identifier changed to `com.caaarrrlll.notetaker` (the old `.app` ending clashed with macOS bundles)
+
 **Release builds (GitHub Actions)**
 
 Every release should offer an installer *and* a standalone (portable) build for each platform, published automatically by `release.yml`.
@@ -288,9 +289,10 @@ Every release should offer an installer *and* a standalone (portable) build for 
 - [ ] Linux standalone tarball (`.tar.gz` with the binary) for distros where AppImage is awkward. Optional; only if asked for.
 - [ ] Clear asset names in the release (`NoteTaker-<version>-windows-x64-setup.exe`, `...-windows-x64-portable.zip`, `...-linux-x64.AppImage`, ...) and a short "which file do I want?" note in the release body
 - [ ] SHA-256 checksums file attached to each release
-- [ ] Publish step: releases stay drafts until reviewed. Optionally auto-publish once a smoke test passes (installer installs, portable build starts).
+- [x] Publish step: the `publish` job makes the draft public once every build has passed (since v0.5.0). To review by hand instead, remove that job (`docs/releasing.md`).
+- [ ] Smoke test before publishing (installer installs, app starts)
 - [ ] macOS: `.dmg` installer and a standalone `.app` in a `.zip` (both need signing and notarization, see below)
-- [ ] Web build (Phase 7): container image on GHCR, published from the same tag
+- [x] Web build (Phase 7): container image on GHCR, published from the same tag
 - [ ] Code signing (Windows SmartScreen warns on unsigned installers)
 - [ ] macOS signing and notarization, so macOS builds open without warnings
 - [x] Auto-update (Tauri updater plugin + signed update manifests): quiet check at startup, "Check for updates…" in the space menu, install and restart. Updates come from the latest *published* release (`docs/releasing.md`); Windows installers and the Linux AppImage update themselves.
