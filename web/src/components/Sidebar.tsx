@@ -18,6 +18,8 @@ export interface SpaceMenu {
   onDevices?: () => void;
   /** Web only: change the account's password. */
   onPassword?: () => void;
+  /** Import an Obsidian vault into this space. */
+  onImport?: () => void;
   /** Desktop only: look for a new version now. */
   onCheckForUpdates?: () => void;
   /** Web only: the signed-in account and sign-out. */
@@ -300,6 +302,11 @@ function SpaceSwitcher({ menu }: { menu: SpaceMenu }) {
           >
             <ThemeIcon /> Theme: {THEME_LABEL[theme]}
           </button>
+          {menu.onImport && (
+            <button role="menuitem" className="space-menu-item" onClick={() => choose(menu.onImport!)}>
+              <ImportIcon /> Import from Obsidian…
+            </button>
+          )}
           {menu.onCheckForUpdates && (
             <button role="menuitem" className="space-menu-item" onClick={() => choose(menu.onCheckForUpdates!)}>
               <DownloadIcon /> Check for updates…
@@ -363,6 +370,14 @@ function GearIcon() {
         d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"
         strokeLinecap="round"
       />
+    </svg>
+  );
+}
+
+function ImportIcon() {
+  return (
+    <svg {...iconProps} aria-hidden="true">
+      <path d="M8 2.5v7M5 6.5L8 9.5l3-3M3 11v2.5h10V11" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
