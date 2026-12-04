@@ -6,6 +6,7 @@ mod m20260909_000003_create_documents;
 mod m20260909_000004_create_blocks;
 mod m20261122_000005_create_sessions;
 mod m20261202_000006_create_device_tokens;
+mod m20261204_000007_add_document_sort_order;
 
 pub struct Migrator;
 
@@ -19,6 +20,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20260909_000004_create_blocks::Migration),
             Box::new(m20261122_000005_create_sessions::Migration),
             Box::new(m20261202_000006_create_device_tokens::Migration),
+            Box::new(m20261204_000007_add_document_sort_order::Migration),
         ]
     }
 }

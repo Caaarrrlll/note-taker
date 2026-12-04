@@ -115,7 +115,8 @@ Move all data from one backend to another, for example from a local SQLite file 
 - [x] "Page" item in the `/` menu: creates a nested page and inserts a live link block to it (`pageLink`)
 - [x] Deleting a `pageLink` block moves its subpage to the trash. Undo, or pasting the link back, restores it.
 - [x] Pending saves (content and title) finish before the window closes (`onCloseRequested` + `pendingSaves.ts`, 3 s timeout)
-- [x] Move pages in the sidebar (drag and drop, uses `move_document`) _(drop onto a page to nest it; a strip at the bottom moves it back to the top level. Order among siblings is by creation date; there's no manual ordering yet)_
+- [x] Move pages in the sidebar (drag and drop, uses `move_document`) _(drop onto a page to nest it; a strip at the bottom moves it back to the top level)_
+- [x] Manual page order (v0.6.2): drop on the top or bottom edge of a page to put the dragged page before or after it. Stored as `documents.sort_order` (migration 7; existing pages keep creation order); `move_document` takes an optional `position`, and new pages go last
 - [ ] Settings screen: per-space storage (see Phase 6)
 - [ ] Frontend tests (Vitest + mocked `invoke`)
 
@@ -133,6 +134,7 @@ Move all data from one backend to another, for example from a local SQLite file 
   - YAML frontmatter is dropped from the content (tags/properties kept as a line of text until pages have properties)
   - Callouts (`> [!note]`) become quotes; `![[embeds]]` and attachments wait for images/file attachments (stretch), and are listed in an import report instead
   - Imports into an empty space, or into a new top-level page, so nothing existing is overwritten; a report shows pages created and anything skipped
+- [ ] _TBD, future:_ Notion import (from Notion's Markdown & CSV export: pages and sub-pages, links between them; databases as plain tables at first)
 
 ## Phase 6: Spaces (Work / Personal / School)
 
@@ -292,7 +294,7 @@ Every release should offer an installer *and* a standalone (portable) build for 
 
 - [x] Installers: Windows `.msi` + NSIS `.exe`, Linux `.deb` + `.rpm`
 - [x] Linux standalone: AppImage (runs without installing)
-- [ ] Windows standalone: portable `.zip` with `note-taker.exe` (tauri-action `uploadPlainBinary`, or zip it in a workflow step). Needs WebView2, which Windows 10/11 already ship.
+- [x] Windows standalone: portable `.zip` (v0.6.2) with `Note Taker.exe` and a `portable.txt` marker, zipped in a `release.yml` step. The marker turns off self-update (the updater would install a second copy); data still lives in the user profile. Needs WebView2, which Windows 10/11 already ship.
 - [ ] Portable mode: when a `data/` folder (or `portable` marker file) sits next to the executable, keep `notes.db` and settings there instead of the app data dir, so a USB stick or synced folder carries the notes along. Document this in the README.
 - [ ] Linux standalone tarball (`.tar.gz` with the binary) for distros where AppImage is awkward. Optional; only if asked for.
 - [ ] Clear asset names in the release (`NoteTaker-<version>-windows-x64-setup.exe`, `...-windows-x64-portable.zip`, `...-linux-x64.AppImage`, ...) and a short "which file do I want?" note in the release body

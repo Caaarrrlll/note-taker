@@ -10,6 +10,8 @@ pub struct Model {
     pub workspace_id: Uuid,
     pub parent_id: Option<Uuid>,
     pub is_archived: bool,
+    /// Position among the page's siblings (lowest first; ties by `created_at`).
+    pub sort_order: i32,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
 }

@@ -70,6 +70,7 @@ erDiagram
         uuid workspace_id FK "workspaces.id, cascade delete"
         uuid parent_id FK "documents.id, NULL = top level; set NULL on delete"
         bool is_archived "true = in the Trash"
+        int sort_order "position among siblings; ties by created_at"
         timestamp created_at
         timestamp updated_at
     }
@@ -113,6 +114,7 @@ SeaORM also keeps a `seaql_migrations` table with the migrations already applied
   - On the server, each account gets its own. Remote spaces (planned) will map one desktop space to one workspace on the server.
 - **documents**
   - Pages. `parent_id` builds the page tree, so pages can be nested to any depth.
+  - Siblings are shown by `sort_order`, then `created_at`. Dragging a page in the sidebar renumbers its new siblings; new pages go last.
   - Moving a page to the trash sets `is_archived` on the page and all its nested pages.
   - "Delete forever" removes the rows. Their blocks go with them through the cascade.
 - **blocks**
