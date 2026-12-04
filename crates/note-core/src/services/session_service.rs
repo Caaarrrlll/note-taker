@@ -67,6 +67,20 @@ pub async fn delete_session<C: ConnectionTrait>(db: &C, token: &str) -> AppResul
     Ok(())
 }
 
+/// Sign a user out everywhere: every browser session and every device token.
+/// Used after a password change.
+pub async fn sign_out_everywhere<C: ConnectionTrait>(db: &C, user_id: Uuid) -> AppResult<()> {
+    sessions::Entity::delete_many()
+        .filter(sessions::Column::UserId.eq(user_id))
+        .exec(db)
+        .await?;
+    device_tokens::Entity::delete_many()
+        .filter(device_tokens::Column::UserId.eq(user_id))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
 // ------------------------------------------------------------ device tokens
 //
 // Long-lived sign-ins for desktop apps in remote mode, sent as

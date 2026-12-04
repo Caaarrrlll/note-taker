@@ -4,6 +4,7 @@ import { errorMessage, IS_WEB, spacesApi, type Space, type User } from "./api";
 import { storage } from "./hooks";
 import { AuthGate } from "./components/AuthGate";
 import { DevicesDialog } from "./components/DevicesDialog";
+import { PasswordDialog } from "./components/PasswordDialog";
 import { SpaceDialog } from "./components/SpaceDialog";
 import { SpaceView } from "./components/SpaceView";
 import { UpdateToast } from "./components/UpdateToast";
@@ -11,7 +12,7 @@ import { useUpdater } from "./updater";
 
 const ACTIVE_SPACE_KEY = "activeSpaceId";
 
-type Dialog = { kind: "new" } | { kind: "settings"; space: Space } | { kind: "devices" } | null;
+type Dialog = { kind: "new" } | { kind: "settings"; space: Space } | { kind: "devices" } | { kind: "password" } | null;
 
 export default function App() {
   if (!IS_WEB) return <DesktopApp />;
@@ -125,6 +126,7 @@ function Spaces({ account, onCheckForUpdates }: SpacesProps) {
                 onNew: () => setDialog({ kind: "new" }),
                 onSettings: () => setDialog({ kind: "settings", space: active }),
                 onDevices: () => setDialog({ kind: "devices" }),
+                onPassword: () => setDialog({ kind: "password" }),
                 account: { label: account.user.email, onSignOut: account.signOut },
               }
             : {
@@ -135,7 +137,8 @@ function Spaces({ account, onCheckForUpdates }: SpacesProps) {
         }}
       />
       {dialog?.kind === "devices" && <DevicesDialog onClose={() => setDialog(null)} />}
-      {dialog && dialog.kind !== "devices" && (
+      {dialog?.kind === "password" && <PasswordDialog onClose={() => setDialog(null)} />}
+      {(dialog?.kind === "new" || dialog?.kind === "settings") && (
         <SpaceDialog
           space={dialog.kind === "settings" ? dialog.space : undefined}
           canRemove={spaces.length > 1}

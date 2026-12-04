@@ -514,21 +514,24 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
             </p>
           )}
 
+          {IS_WEB && space && confirmRemove && (
+            <label className="field">
+              <span>Type "{space.name}" to delete it</span>
+              <input
+                autoFocus
+                value={confirmName}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(e) => setConfirmName(e.target.value)}
+              />
+            </label>
+          )}
+
           <footer className="dialog-footer">
             {space && canRemove && (
               <span className="dialog-footer-start">
                 {confirmRemove ? (
                   <>
-                    {IS_WEB && (
-                      <input
-                        aria-label="Type the space's name to confirm"
-                        placeholder={space.name}
-                        value={confirmName}
-                        spellCheck={false}
-                        autoComplete="off"
-                        onChange={(e) => setConfirmName(e.target.value)}
-                      />
-                    )}
                     <button
                       type="button"
                       className="danger-button"
@@ -574,7 +577,7 @@ export function SpaceDialog({ space, canRemove, onSaved, onRemoved, onClose }: S
           {space && confirmRemove && (
             <p className={IS_WEB ? "warning" : "hint"}>
               {IS_WEB
-                ? "This deletes the space and all its pages, including the trash, from the server. It can't be undone. Type the space's name to confirm."
+                ? "This deletes the space and all its pages, including the trash, from the server. It can't be undone."
                 : isRemoteSpace
                   ? "The space disappears from this computer and the computer is signed out. The notes stay on the Note Taker server; remove them in the web app."
                   : "The space disappears from the list. Its data stays where it is (the file on disk, or the database on the server) and can be opened again."}
