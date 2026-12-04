@@ -20,6 +20,7 @@ web/                     Frontend: React + TypeScript + BlockNote (Vite root; bu
   src/editorSchema.tsx   BlockNote schema: default blocks + custom blocks (pageLink)
   src/pagesContext.ts    Page list, navigation, trash/restore for components inside the editor
   src/pendingSaves.ts    Flush-on-close registry for debounced saves
+  src/obsidian/          Obsidian vault import: convert.ts (pure, unit tested with Vitest), importVault.ts (creates pages via the API)
 Cargo.toml               Cargo workspace (D12): members crates/note-core, crates/note-server, crates/note-transfer, apps/desktop; shared dependency versions
 crates/note-core/        Core library: everything that touches the database (no Tauri, no HTTP)
   src/api.rs             Response DTOs shared by desktop commands and note-server (same JSON everywhere)
@@ -64,6 +65,7 @@ Prerequisites: Rust stable, Node.js, and `cargo install tauri-cli cargo-make`. N
 npm install                       # once (or: cargo make install)
 cargo make dev                    # = cargo tauri dev; starts Vite too (local SQLite unless DATABASE_URL is set)
 npm run typecheck                 # frontend type check
+npm test                          # frontend unit tests (Vitest)
 cargo make bundle                 # = npm run tauri build: installers for this OS (target/release/bundle/)
 cargo make test                   # = cargo test --workspace (backend tests on in-memory SQLite)
 cargo make build-web              # web (browser) build into web/dist

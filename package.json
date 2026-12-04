@@ -1,12 +1,13 @@
 {
   "name": "note-taker",
   "private": true,
-  "version": "0.6.2",
+  "version": "0.7.0",
   "type": "module",
   "scripts": {
     "dev": "vite web",
     "build": "tsc --noEmit -p web && vite build web",
     "typecheck": "tsc --noEmit -p web",
+    "test": "vitest run --root web",
     "preview": "vite preview web",
     "tauri": "tauri",
     "dev:web": "vite web --mode web",
@@ -18,7 +19,8 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
     "typescript": "7.0.2",
-    "vite": "8.3.8"
+    "vite": "8.3.8",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@blocknote/core": "0.57.0",

@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  aliasesOf,
+  buildTree,
+  convertNote,
+  makeResolver,
+  PAGE_BLOCK_MARKER,
+  PAGE_LINK_SCHEME,
+  splitFrontmatter,
+  type VaultNode,
+} from "./convert";
+
+/** "Title(note path)" per node, children in brackets, for compact assertions. */
+const show = (nodes: VaultNode[]): string =>
+  nodes
+    .map((n) => `${n.title}${n.notePath ? `(${n.notePath})` : ""}${n.children.length ? `[${show(n.children)}]` : ""}`)
+    .join(", ");
+
+describe("buildTree", () => {
+  it("nests notes in folders, folders first, then by name", () => {
+    const { roots, skipped } = buildTree([
+      "Zebra.md",
+      "apple.md",
+      "Projects/Garden.md",
+      "Projects/Kitchen 10.md",
+      "Projects/Kitchen 9.md",
+      "Projects/Old/Shed.md",
+      "img/photo.png",
+    ]);
+    expect(show(roots)).toBe(
+      "Projects[Old[Shed(Projects/Old/Shed.md)], Garden(Projects/Garden.md), Kitchen 9(Projects/Kitchen 9.md), Kitchen 10(Projects/Kitchen 10.md)], apple(apple.md), Zebra(Zebra.md)",
+    );
+    expect(skipped).toEqual(["img/photo.png"]);
+  });
+
+  it("uses folder notes as the folder's page (beside or inside the folder)", () => {
+    const { roots } = buildTree(["Home.md", "Home/Kitchen.md", "Work/Work.md", "Work/Plan.md"]);
+    expect(show(roots)).toBe("Home(Home.md)[Kitchen(Home/Kitchen.md)], Work(Work/Work.md)[Plan(Work/Plan.md)]");
+  });
+
+  it("leaves out hidden folders and folders without notes", () => {
+    const { roots, skipped } = buildTree([".obsidian/app.json", ".trash/Old.md", "attachments/a.pdf", "Note.md"]);
+    expect(show(roots)).toBe("Note(Note.md)");
+    expect(skipped).toEqual(["attachments/a.pdf"]);
+  });
+});
+
+describe("frontmatter", () => {
+  it("reads key: value pairs, lists and inline lists", () => {
+    const text = "---\ntags:\n  - garden\n  - home\naliases: [Veggies, 'Beds']\nstatus: draft\n---\n# Body\n";
+    const { body, props } = splitFrontmatter(text);
+    expect(body).toBe("# Body\n");
+    expect(props).toEqual([
+      ["tags", ["garden", "home"]],
+      ["aliases", ["Veggies", "Beds"]],
+      ["status", ["draft"]],
+    ]);
+    expect(aliasesOf(text)).toEqual(["Veggies", "Beds"]);
+  });
+
+  it("leaves text without frontmatter alone", () => {
+    expect(splitFrontmatter("Hello\n---\nworld").body).toBe("Hello\n---\nworld");
+  });
+});
+
+describe("convertNote", () => {
+  const resolve = makeResolver([
+    { path: "Projects/Garden.md", id: "g1", aliases: ["Veggies"] },
+    { path: "Recipes.md", id: "r1", aliases: [] },
+    { path: "Other/Recipes.md", id: "r2", aliases: [] },
+  ]);
+
+  it("turns wikilinks into page links and page blocks", () => {
+    const { markdown, unresolved } = convertNote(
+      "See [[Garden]], [[Recipes|my recipes]] and [[Projects/Garden#Beds]].\n[[Veggies]]\n[[Nowhere]] too",
+      resolve,
+    );
+    expect(markdown).toBe(
+      [
+        `See [Garden](${PAGE_LINK_SCHEME}g1), [my recipes](${PAGE_LINK_SCHEME}r1) and [Projects/Garden#Beds](${PAGE_LINK_SCHEME}g1).`,
+        "",
+        `${PAGE_BLOCK_MARKER}g1`,
+        "",
+        "Nowhere too",
+      ].join("\n"),
+    );
+    expect(unresolved).toEqual(["Nowhere"]);
+  });
+
+  it("prefers the full path, then the first note with that name", () => {
+    expect(resolve("Other/Recipes")).toBe("r2");
+    expect(resolve("recipes.md")).toBe("r1");
+    expect(resolve("missing")).toBeNull();
+  });
+
+  it("converts callouts, embeds, comments and highlights", () => {
+    const { markdown, skippedEmbeds } = convertNote(
+      "> [!warning] Frost\n> Cover the beds.\n> [!tip]\n![[photo.png|300]] ![alt](img/a.jpg) ![web](https://x.test/a.png)\nKeep %%hidden%%this ==bright==.",
+      resolve,
+    );
+    expect(markdown).toBe(
+      [
+        "> **Warning: Frost**",
+        "> Cover the beds.",
+        "> **Tip**",
+        "*(not imported: photo.png)* *(not imported: img/a.jpg)* ![web](https://x.test/a.png)",
+        "Keep this bright.",
+      ].join("\n"),
+    );
+    expect(skippedEmbeds).toEqual(["photo.png", "img/a.jpg"]);
+  });
+
+  it("puts tags and properties at the top and leaves code blocks alone", () => {
+    const { markdown } = convertNote(
+      "---\ntags: [garden]\nstatus: draft\naliases: [x]\n---\n```\n[[Garden]] ==code==\n```\nAfter [[Garden]]",
+      resolve,
+    );
+    expect(markdown).toBe(
+      ["*Tags: #garden · status: draft*", "", "```", "[[Garden]] ==code==", "```", `After [Garden](${PAGE_LINK_SCHEME}g1)`].join(
+        "\n",
+      ),
+    );
+  });
+});

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { errorMessage, spaceApi, type Doc, type Space, type Workspace } from "../api";
 import { storage } from "../hooks";
 import { PagesContext, type PagesContextValue } from "../pagesContext";
+import { ImportDialog } from "./ImportDialog";
 import { Sidebar, type SpaceMenu } from "./Sidebar";
 import { PageView } from "./PageView";
 import { Trash } from "./Trash";
@@ -27,6 +28,7 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   const reportError = useCallback((e: unknown) => setError(errorMessage(e)), []);
 
@@ -156,7 +158,7 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
     <PagesContext.Provider value={pagesContext}>
       <div className="app">
         <Sidebar
-          spaceMenu={spaceMenu}
+          spaceMenu={workspace ? { ...spaceMenu, onImport: () => setImportOpen(true) } : spaceMenu}
           docs={docs}
           selectedId={selectedId}
           onSelect={setSelectedId}
@@ -199,6 +201,22 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
             </div>
           )}
         </main>
+        {importOpen && workspace && (
+          <ImportDialog
+            api={api}
+            workspaceId={workspace.id}
+            spaceHasPages={docs.length > 0}
+            onImported={async (firstPageId) => {
+              try {
+                setDocs(await api.listDocuments(workspace.id));
+                if (firstPageId) setSelectedId(firstPageId);
+              } catch (e) {
+                reportError(e);
+              }
+            }}
+            onClose={() => setImportOpen(false)}
+          />
+        )}
         {trashOpen && workspace && (
           <Trash
             workspaceId={workspace.id}

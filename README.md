@@ -9,6 +9,7 @@ A block-based notes app in the style of Notion, for the desktop and the browser.
 - **Block editor:** headings, lists, checklists, tables, code, quotes and more. Type `/` for the menu, and `/page` to add a page inside the current one.
 - **Nested pages:** a page tree in the sidebar. Drag a page onto another to move it inside, or onto its top or bottom edge to reorder. Links between pages keep working.
 - **Trash:** deleted pages can be restored, or removed for good.
+- **Obsidian import:** pick a vault folder. Notes and folders become pages, and `[[links]]` between notes keep working.
 - **Spaces:** separate sets of notes, such as Work, Personal and School. Each has its own storage, and `Ctrl+1`–`Ctrl+9` switch between them.
 - **Autosave:** every change saves on its own, and pending saves finish before the window closes.
 - **Light and dark theme:** follows your system, or pick one in the space menu.

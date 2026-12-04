@@ -8,7 +8,7 @@ import {
 } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/mantine";
 
-import { PageIcon, schema, type AppPartialBlock } from "../editorSchema";
+import { isValidLink, linkedPageId, PageIcon, schema, type AppPartialBlock } from "../editorSchema";
 import { useColorScheme } from "../hooks";
 import { usePages } from "../pagesContext";
 import { registerFlusher, trackSave } from "../pendingSaves";
@@ -67,15 +67,27 @@ interface LoadedEditorProps extends EditorProps {
 }
 
 function LoadedEditor({ documentId, initialContent, onError, onStatus }: LoadedEditorProps) {
-  const editor = useCreateBlockNote({
-    schema,
-    initialContent: initialContent.length ? initialContent : undefined,
-  });
-  const theme = useColorScheme();
   const pages = usePages();
   // Latest page list for event handlers (they may run before React re-renders).
   const pagesRef = useRef(pages);
   pagesRef.current = pages;
+  const editor = useCreateBlockNote({
+    schema,
+    initialContent: initialContent.length ? initialContent : undefined,
+    links: {
+      isValidLink,
+      // Links to pages (e.g. imported [[wikilinks]]) open the page; others open in a new window.
+      onClick: (event) => {
+        const href = (event.target as HTMLElement).closest("a")?.getAttribute("href");
+        if (!href) return false;
+        const pageId = linkedPageId(href);
+        if (pageId) pagesRef.current.openPage(pageId);
+        else window.open(href, "_blank", "noopener,noreferrer");
+        return true;
+      },
+    },
+  });
+  const theme = useColorScheme();
 
   const timer = useRef<number | undefined>(undefined);
   // Saves run one after another so an older save can never overwrite a newer one.

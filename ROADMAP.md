@@ -118,7 +118,7 @@ Move all data from one backend to another, for example from a local SQLite file 
 - [x] Move pages in the sidebar (drag and drop, uses `move_document`) _(drop onto a page to nest it; a strip at the bottom moves it back to the top level)_
 - [x] Manual page order (v0.6.2): drop on the top or bottom edge of a page to put the dragged page before or after it. Stored as `documents.sort_order` (migration 7; existing pages keep creation order); `move_document` takes an optional `position`, and new pages go last
 - [ ] Settings screen: per-space storage (see Phase 6)
-- [ ] Frontend tests (Vitest + mocked `invoke`)
+- [ ] Frontend tests (Vitest + mocked `invoke`) _(started in v0.7.0: `npm test` runs Vitest on the Obsidian converter (`web/src/obsidian/convert.test.ts`), in CI too; components and `invoke` not covered yet)_
 
 ## Phase 5: Quality of life
 
@@ -128,9 +128,9 @@ Move all data from one backend to another, for example from a local SQLite file 
 - [ ] Keyboard shortcuts
 - [x] Light and dark theme _(follows the OS by default; space menu → Theme: System / Light / Dark, saved per device)_
 - [ ] Markdown import and export
-- [ ] Obsidian import: pick a vault folder and import it into a space (builds on Markdown import)
-  - Folders become pages, with their notes nested inside; a note and a folder with the same name merge into one page
-  - `[[Note]]` and `[[Note|alias]]` wikilinks become page links, resolved by note name after every page exists (unresolved links stay as plain text)
+- [x] Obsidian import (v0.7.0): pick a vault folder and import it into a space (space menu → Import from Obsidian…). Runs in the frontend through the normal commands, so it works for every kind of space and in the web app. Notes are parsed with BlockNote's Markdown parser after converting Obsidian syntax (`web/src/obsidian/`)
+  - Folders become pages, with their notes nested inside; a note and a folder with the same name (`A.md` beside `A/`, or `A/A.md`) merge into one page. Hidden folders (`.obsidian`, `.trash`) are left out
+  - `[[Note]]` and `[[Note|alias]]` wikilinks become page links, resolved by path, note name or frontmatter alias after every page exists (unresolved links stay as plain text). A link alone on a line becomes a page block. Links to pages use the `notetaker-page:` scheme and open the page when clicked
   - YAML frontmatter is dropped from the content (tags/properties kept as a line of text until pages have properties)
   - Callouts (`> [!note]`) become quotes; `![[embeds]]` and attachments wait for images/file attachments (stretch), and are listed in an import report instead
   - Imports into an empty space, or into a new top-level page, so nothing existing is overwritten; a report shows pages created and anything skipped

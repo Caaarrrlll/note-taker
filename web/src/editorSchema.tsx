@@ -1,7 +1,18 @@
 import { BlockNoteSchema, defaultBlockSpecs } from "@blocknote/core";
 import { createReactBlockSpec } from "@blocknote/react";
 
+import { PAGE_LINK_SCHEME } from "./obsidian/convert";
 import { usePages } from "./pagesContext";
+
+/** Link targets the editor keeps: the usual web ones, plus links to pages in this space. */
+export function isValidLink(href: string): boolean {
+  return href.startsWith(PAGE_LINK_SCHEME) || /^(https?|mailto|tel):/i.test(href) || !/^[a-z][\w+.-]*:/i.test(href);
+}
+
+/** The page ID of a link to a page in this space, or null for other links. */
+export function linkedPageId(href: string): string | null {
+  return href.startsWith(PAGE_LINK_SCHEME) ? href.slice(PAGE_LINK_SCHEME.length) : null;
+}
 
 /**
  * "Page" block: a link to a nested page (like Notion's sub-page block).

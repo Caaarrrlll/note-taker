@@ -1,0 +1,232 @@
+// Obsidian vault -> Note Taker pages: the parts that are plain text work, kept
+// free of BlockNote and the API so they can be unit tested (convert.test.ts).
+
+/** Link target scheme for links to pages inside the editor (see editorSchema.tsx). */
+export const PAGE_LINK_SCHEME = "notetaker-page:";
+
+/** A paragraph that consists of only this marker plus a page ID becomes a "page" block. */
+export const PAGE_BLOCK_MARKER = "NOTETAKER-PAGE-BLOCK:";
+
+const MAX_TITLE = 255;
+
+/** One page to create: a note, a folder, or a folder with its folder note. */
+export interface VaultNode {
+  title: string;
+  /** Vault path of the note shown on this page; `null` for a folder without a note. */
+  notePath: string | null;
+  children: VaultNode[];
+}
+
+const isHidden = (path: string) => path.split("/").some((part) => part.startsWith("."));
+const isNote = (path: string) => /\.md$/i.test(path);
+const stripMd = (name: string) => name.replace(/\.md$/i, "");
+const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+const dirName = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+const title = (name: string) => name.slice(0, MAX_TITLE);
+
+/**
+ * The page tree for a vault. `paths` are relative to the vault folder, with `/`.
+ * Folders become pages holding their notes. A "folder note" (`A.md` next to
+ * folder `A`, or `A/A.md` inside it) becomes the folder's own page. Hidden
+ * folders (`.obsidian`, `.trash`) are left out; non-Markdown files are skipped.
+ * Order: folders first, then by name, as in Obsidian.
+ */
+export function buildTree(paths: string[]): { roots: VaultNode[]; skipped: string[] } {
+  const visible = paths.filter((p) => !isHidden(p));
+  const notes = visible.filter(isNote);
+  const skipped = visible.filter((p) => !isNote(p));
+
+  const root: VaultNode = { title: "", notePath: null, children: [] };
+  const folders = new Map<string, VaultNode>([["", root]]);
+  const folder = (dir: string): VaultNode => {
+    const existing = folders.get(dir);
+    if (existing) return existing;
+    const node: VaultNode = { title: title(baseName(dir)), notePath: null, children: [] };
+    folders.set(dir, node);
+    folder(dirName(dir)).children.push(node);
+    return node;
+  };
+  for (const note of notes) folder(dirName(note));
+
+  for (const note of notes) {
+    const dir = dirName(note);
+    const name = stripMd(baseName(note));
+    const beside = folders.get(dir ? `${dir}/${name}` : name);
+    const parent = folders.get(dir)!;
+    if (beside && !beside.notePath) {
+      beside.notePath = note;
+    } else if (dir && parent.title === title(name) && !parent.notePath) {
+      parent.notePath = note;
+    } else {
+      parent.children.push({ title: title(name), notePath: note, children: [] });
+    }
+  }
+
+  const sort = (nodes: VaultNode[]) => {
+    nodes.sort((a, b) => {
+      const aFolder = a.children.length > 0 ? 0 : 1;
+      const bFolder = b.children.length > 0 ? 0 : 1;
+      return aFolder - bFolder || a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: "base" });
+    });
+    nodes.forEach((n) => sort(n.children));
+  };
+  sort(root.children);
+  return { roots: root.children, skipped };
+}
+
+/** YAML frontmatter, read loosely: `key: value` lines and `- item` lists. */
+export function splitFrontmatter(text: string): { body: string; props: [string, string[]][] } {
+  const normalized = text.replace(/\r\n?/g, "\n");
+  const match = /^---\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(normalized);
+  if (!match) return { body: normalized, props: [] };
+
+  const props: [string, string[]][] = [];
+  for (const line of match[1].split("\n")) {
+    const item = /^\s+-\s+(.*)$/.exec(line);
+    const pair = /^([^\s:#][^:]*):\s*(.*)$/.exec(line);
+    if (item && props.length) {
+      props[props.length - 1][1].push(unquote(item[1]));
+    } else if (pair) {
+      const value = pair[2].trim();
+      // Inline lists: [a, b]
+      const values = /^\[(.*)\]$/.test(value)
+        ? value.slice(1, -1).split(",").map(unquote).filter(Boolean)
+        : value
+          ? [unquote(value)]
+          : [];
+      props.push([pair[1].trim(), values]);
+    }
+  }
+  return { body: normalized.slice(match[0].length), props };
+}
+
+const unquote = (s: string) => s.trim().replace(/^(["'])(.*)\1$/, "$2");
+
+/** The note's aliases from its frontmatter (other names a link may use). */
+export function aliasesOf(text: string): string[] {
+  const aliases = splitFrontmatter(text).props.find(([key]) => /^alias(es)?$/i.test(key));
+  return aliases ? aliases[1] : [];
+}
+
+/** Find a page for a wikilink target such as `Note`, `Folder/Note` or `Note.md`. */
+export type Resolve = (target: string) => string | null;
+
+/**
+ * Lookup for wikilink targets: by vault path, by note name, then by alias
+ * (case-insensitive, `.md` optional). On duplicate names the first note wins.
+ */
+export function makeResolver(notes: { path: string; id: string; aliases: string[] }[]): Resolve {
+  const byPath = new Map<string, string>();
+  const byName = new Map<string, string>();
+  const byAlias = new Map<string, string>();
+  const add = (map: Map<string, string>, key: string, id: string) => {
+    if (!map.has(key)) map.set(key, id);
+  };
+  for (const note of notes) {
+    const path = stripMd(note.path).toLowerCase();
+    add(byPath, path, note.id);
+    add(byName, baseName(path), note.id);
+    note.aliases.forEach((a) => add(byAlias, a.toLowerCase(), note.id));
+  }
+  return (target) => {
+    const key = stripMd(target.trim()).replace(/^\/+/, "").toLowerCase();
+    return byPath.get(key) ?? byName.get(key) ?? byAlias.get(key) ?? null;
+  };
+}
+
+export interface ConvertedNote {
+  /** Plain Markdown for BlockNote's parser. */
+  markdown: string;
+  /** Wikilink targets that match no note in the vault (kept as plain text). */
+  unresolved: string[];
+  /** Embeds and local images that weren't imported. */
+  skippedEmbeds: string[];
+}
+
+// [[target#heading^block|alias]]
+const WIKILINK = /\[\[([^\]|#^]*)((?:#|\^)[^\]|]*)?(?:\|([^\]]*))?\]\]/g;
+
+/**
+ * Turn an Obsidian note into Markdown that BlockNote understands.
+ * - frontmatter: dropped from the text; tags and other properties become a line at the top
+ * - `[[links]]` alone on a line become "page" blocks; inline ones become links to the page
+ * - callouts (`> [!note] Title`) become quotes with a bold heading
+ * - `![[embeds]]` and local images are replaced by a short note (attachments aren't imported)
+ * - `%%comments%%` are removed and `==highlights==` keep their text
+ * Code blocks are left exactly as they are.
+ */
+export function convertNote(text: string, resolve: Resolve): ConvertedNote {
+  const { body, props } = splitFrontmatter(text);
+  const unresolved: string[] = [];
+  const skippedEmbeds: string[] = [];
+
+  const skip = (what: string) => {
+    skippedEmbeds.push(what);
+    return `*(not imported: ${escapeText(what)})*`;
+  };
+  const link = (target: string, anchor: string | undefined, alias: string | undefined, inline: boolean) => {
+    const label = alias?.trim() || `${target}${anchor ?? ""}`.trim();
+    const id = target.trim() ? resolve(target) : null;
+    if (!id) {
+      if (target.trim()) unresolved.push(target.trim());
+      return escapeText(label);
+    }
+    return inline ? `[${escapeLabel(label)}](${PAGE_LINK_SCHEME}${id})` : `${PAGE_BLOCK_MARKER}${id}`;
+  };
+
+  const lines: string[] = [];
+  const header = propsLine(props);
+  if (header) lines.push(header, "");
+
+  let fence: string | null = null;
+  for (const raw of body.replace(/%%[\s\S]*?%%/g, "").split("\n")) {
+    const fenceMatch = /^\s*(```|~~~)/.exec(raw);
+    if (fence) {
+      lines.push(raw);
+      if (fenceMatch && fenceMatch[1] === fence) fence = null;
+      continue;
+    }
+    if (fenceMatch) {
+      fence = fenceMatch[1];
+      lines.push(raw);
+      continue;
+    }
+
+    let line = raw;
+    // A link on a line of its own: a page block.
+    const only = /^\s*\[\[([^\]|#^]*)((?:#|\^)[^\]|]*)?(?:\|([^\]]*))?\]\]\s*$/.exec(line);
+    if (only) {
+      // Blank lines around it, so Markdown doesn't merge it into a list item or paragraph.
+      lines.push("", link(only[1], only[2], only[3], false), "");
+      continue;
+    }
+    line = line.replace(/^(\s*(?:>\s*)+)\[!([\w-]+)\][+-]?\s*(.*)$/, (_m, quote: string, kind: string, heading: string) => {
+      const name = kind.charAt(0).toUpperCase() + kind.slice(1).toLowerCase();
+      return `${quote}**${heading.trim() ? `${name}: ${heading.trim()}` : name}**`;
+    });
+    line = line.replace(/!\[\[([^\]]*)\]\]/g, (_m, target: string) => skip(target.split("|")[0].trim()));
+    line = line.replace(/!\[([^\]]*)\]\((?!https?:)([^)]*)\)/g, (_m, _alt: string, src: string) => skip(src.trim()));
+    line = line.replace(WIKILINK, (_m, target: string, anchor?: string, alias?: string) => link(target, anchor, alias, true));
+    line = line.replace(/==([^=\n]+)==/g, "$1");
+    lines.push(line);
+  }
+  return { markdown: lines.join("\n").trim(), unresolved, skippedEmbeds };
+}
+
+/** "Tags: #a #b · status: draft" from the frontmatter (aliases are used for links, not shown). */
+function propsLine(props: [string, string[]][]): string {
+  const parts: string[] = [];
+  for (const [key, values] of props) {
+    if (!values.length || /^alias(es)?$/i.test(key)) continue;
+    if (/^tags?$/i.test(key)) {
+      parts.push(`Tags: ${values.map((t) => `#${t.replace(/^#/, "")}`).join(" ")}`);
+    } else {
+      parts.push(`${key}: ${values.join(", ")}`);
+    }
+  }
+  return parts.length ? `*${escapeText(parts.join(" · "))}*` : "";
+}
+
+/** Markdown-escape text that came out of link syntax, so it stays literal. */
+const escapeText = (s: string) => s.replace(/([\\`*_[\]<>])/g, "\\$1");
+const escapeLabel = (s: string) => s.replace(/([\\[\]])/g, "\\$1");
