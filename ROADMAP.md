@@ -250,7 +250,8 @@ Run the same app in a browser, served from one container on a home server (e.g. 
 - [x] **Device tokens** for desktop clients in remote mode (D8): signing in from the desktop app creates a long, random token stored hashed in a `device_tokens` table (user, device name, created, last used), sent as `Authorization: Bearer`. The app keeps it in the OS keychain. A "Devices" page lists them and revokes one without touching the others (e.g. a lost or returned work laptop). Browser sessions keep using cookies. _(`device_tokens` table (hashes only), `POST /api/auth/device`, `/api/auth/device/sign-out`, `list_devices`/`revoke_device`; Devices dialog in the web app. Token in the keychain; removing a space signs the device out)_
 - [x] Rate-limit login attempts. Constant-time handling of unknown emails. _(10 failures per email / 15 min; unknown emails get a dummy hash check)_
 - [x] CSRF protection for state-changing requests (SameSite cookies + an origin check) _(required `X-Requested-With: note-taker` header + SameSite=Lax; no CORS)_
-- [ ] Change password; an admin can reset passwords and disable users
+- [x] Change password (web app: space menu → Change password…). Signs out every other browser session and every device token; this browser gets a fresh session.
+- [ ] An admin can reset passwords and disable users
 - [ ] Later: optional OIDC / reverse-proxy auth (Authelia, Authentik), common on Unraid setups
 
 **Container**

@@ -77,6 +77,7 @@ pub fn app(state: AppState) -> Router {
         .route("/auth/register", post(auth_register))
         .route("/auth/login", post(auth_login))
         .route("/auth/logout", post(auth_logout))
+        .route("/auth/password", post(auth_password))
         .route("/auth/device", post(auth_device))
         .route("/auth/device/sign-out", post(auth_device_sign_out))
         .route("/{command}", post(rpc))
@@ -357,6 +358,36 @@ async fn auth_logout(State(state): State<AppState>, headers: HeaderMap) -> ApiRe
     let mut response = StatusCode::NO_CONTENT.into_response();
     response.headers_mut().insert(header::SET_COOKIE, session_cookie(&state, "", 0));
     Ok(response)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PasswordChange {
+    current_password: String,
+    new_password: String,
+}
+
+/// Change the signed-in user's password. Every other browser session and every
+/// device token is signed out; this browser gets a fresh session.
+async fn auth_password(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(change): Json<PasswordChange>,
+) -> ApiResult<Response> {
+    let user_id = current_user(&state, &headers).await?;
+    let email = auth_service::get_user(&state.db, user_id).await?.email;
+    // Same failed-attempt limit as signing in, so this can't be used to guess the password.
+    match check_password(&state, &email, &change.current_password).await {
+        Ok(id) if id == user_id => {}
+        Ok(_) => return Err(AppError::InvalidCredentials.into()),
+        Err(SignInError::Failed(AppError::InvalidCredentials)) => {
+            return Err(AppError::Invalid("The current password is wrong".into()).into());
+        }
+        Err(e) => return Ok(e.into_response()),
+    }
+    auth_service::set_password(&state.db, user_id, &change.new_password).await?;
+    session_service::sign_out_everywhere(&state.db, user_id).await?;
+    signed_in(&state, user_id).await
 }
 
 // ---------------------------------------------------------------- commands

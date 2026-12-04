@@ -56,6 +56,7 @@ Security notes:
 - **Login attempts:** 10 failed sign-ins for one email address lock it for 15 minutes.
 - **Forged requests:** every API call must carry `X-Requested-With: note-taker`, which other sites can't add to cross-site requests. The server never enables CORS.
 - **Users:** each user only sees their own pages.
+- **Changing your password:** **Change password…** in the web app's space menu. It signs out every other browser and every desktop app, so a leaked password or a lost laptop is cut off at once. Desktop remote spaces then need **Sign in again**.
 
 ## Desktop app: remote spaces
 

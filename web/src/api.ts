@@ -246,4 +246,7 @@ export const authApi = {
     post<User>("/api/auth/register", { email, displayName, password }),
   login: (email: string, password: string) => post<User>("/api/auth/login", { email, password }),
   logout: () => post<void>("/api/auth/logout", {}),
+  /** Signs out every other browser session and every device; this browser gets a new session. */
+  changePassword: (currentPassword: string, newPassword: string) =>
+    post<User>("/api/auth/password", { currentPassword, newPassword }),
 };

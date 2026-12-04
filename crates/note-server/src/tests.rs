@@ -252,6 +252,48 @@ async fn login_logout_and_rate_limiting() {
     assert_eq!(locked.status, StatusCode::TOO_MANY_REQUESTS, "even the right password waits");
 }
 
+#[tokio::test]
+async fn changing_the_password_signs_out_everywhere_else() {
+    let app = test_app(false).await;
+    let browser = setup(&app, "alice@example.com").await;
+    let other_browser = {
+        let login = json!({ "email": "alice@example.com", "password": "correct horse battery" });
+        token(&call(&app, "/api/auth/login", Some(login), None).await.cookie.unwrap())
+    };
+    let device = {
+        let sign_in = json!({ "email": "alice@example.com", "password": "correct horse battery", "deviceName": "Laptop" });
+        let r = call(&app, "/api/auth/device", Some(sign_in), None).await;
+        r.body["token"].as_str().unwrap().to_string()
+    };
+
+    let change = |current: &str, new: &str| json!({ "currentPassword": current, "newPassword": new });
+    let r = call(&app, "/api/auth/password", Some(change("nope", "a new long password")), Some(&browser)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert_eq!(r.body["message"], "The current password is wrong");
+    let r = call(&app, "/api/auth/password", Some(change("correct horse battery", "short")), Some(&browser)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "too short");
+    let r = call(&app, "/api/auth/password", Some(change("x", "a new long password")), None).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "needs a session");
+
+    let r = call(&app, "/api/auth/password", Some(change("correct horse battery", "a new long password")), Some(&browser)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let fresh = token(&r.cookie.expect("this browser gets a new session"));
+
+    // Every old session and device token is gone; the new session works.
+    for old in [&browser, &other_browser] {
+        let after = call(&app, "/api/list_workspaces", Some(json!({})), Some(old)).await;
+        assert_eq!(after.status, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(call_bearer(&app, "/api/list_workspaces", json!({}), &device).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(call(&app, "/api/list_workspaces", Some(json!({})), Some(&fresh)).await.status, StatusCode::OK);
+
+    // Only the new password signs in.
+    let old = json!({ "email": "alice@example.com", "password": "correct horse battery" });
+    assert_eq!(call(&app, "/api/auth/login", Some(old), None).await.status, StatusCode::UNAUTHORIZED);
+    let new = json!({ "email": "alice@example.com", "password": "a new long password" });
+    assert_eq!(call(&app, "/api/auth/login", Some(new), None).await.status, StatusCode::OK);
+}
+
 /// POST with the CSRF header and a device token (desktop remote mode).
 async fn call_bearer(app: &Router, uri: &str, body: Value, token: &str) -> Reply {
     let req = Request::builder()

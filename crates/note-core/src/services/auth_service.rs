@@ -8,7 +8,7 @@
 use argon2::password_hash::rand_core::OsRng;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
-use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, SqlErr};
+use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, Set, SqlErr};
 use uuid::Uuid;
 
 use crate::entities::users;
@@ -80,6 +80,29 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn validate_password(password: &str) -> AppResult<()> {
+    if password.chars().count() < MIN_PASSWORD_LEN {
+        return Err(AppError::Invalid(format!(
+            "Password must be at least {MIN_PASSWORD_LEN} characters"
+        )));
+    }
+    Ok(())
+}
+
+/// Set a new password. The caller has already checked the current one (the web
+/// server does that through its rate-limited sign-in check).
+pub async fn set_password<C: ConnectionTrait>(db: &C, user_id: Uuid, new_password: &str) -> AppResult<()> {
+    validate_password(new_password)?;
+    let user = get_user(db, user_id).await?;
+    if user.is_local {
+        return Err(AppError::Invalid("The local user has no password".into()));
+    }
+    let mut user = user.into_active_model();
+    user.password_hash = Set(Some(hash_password(new_password)?));
+    user.update(db).await?;
+    Ok(())
+}
+
 /// Create a password-protected account.
 pub async fn register<C: ConnectionTrait>(
     db: &C,
@@ -96,11 +119,7 @@ pub async fn register<C: ConnectionTrait>(
     if display_name.is_empty() || display_name.chars().count() > 255 {
         return Err(AppError::Invalid("Display name must be 1–255 characters".into()));
     }
-    if password.chars().count() < MIN_PASSWORD_LEN {
-        return Err(AppError::Invalid(format!(
-            "Password must be at least {MIN_PASSWORD_LEN} characters"
-        )));
-    }
+    validate_password(password)?;
     if users::Entity::find()
         .filter(users::Column::Email.eq(&email))
         .one(db)

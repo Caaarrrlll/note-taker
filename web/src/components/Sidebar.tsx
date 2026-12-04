@@ -12,6 +12,8 @@ export interface SpaceMenu {
   onSettings?: () => void;
   /** Web only: desktop apps signed in to this account. */
   onDevices?: () => void;
+  /** Web only: change the account's password. */
+  onPassword?: () => void;
   /** Desktop only: look for a new version now. */
   onCheckForUpdates?: () => void;
   /** Web only: the signed-in account and sign-out. */
@@ -201,6 +203,11 @@ function SpaceSwitcher({ menu }: { menu: SpaceMenu }) {
           {menu.onDevices && (
             <button role="menuitem" className="space-menu-item" onClick={() => choose(menu.onDevices!)}>
               Devices…
+            </button>
+          )}
+          {menu.onPassword && (
+            <button role="menuitem" className="space-menu-item" onClick={() => choose(menu.onPassword!)}>
+              Change password…
             </button>
           )}
           {menu.account && (
