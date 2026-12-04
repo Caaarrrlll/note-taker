@@ -85,6 +85,18 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
     [createDocument],
   );
 
+  const movePage = useCallback(
+    async (id: string, parentId: string | null) => {
+      try {
+        const moved = await api.moveDocument(id, parentId);
+        setDocs((prev) => prev.map((d) => (d.id === id ? moved : d)));
+      } catch (e) {
+        reportError(e);
+      }
+    },
+    [api, reportError],
+  );
+
   const archivePage = useCallback(
     async (id: string) => {
       try {
@@ -147,6 +159,7 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
           onSelect={setSelectedId}
           onCreate={createPage}
           onArchive={archivePage}
+          onMove={movePage}
           onOpenTrash={() => setTrashOpen(true)}
         />
         <main className="main">

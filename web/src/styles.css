@@ -14,8 +14,10 @@
   color-scheme: light;
 }
 
+/* Dark: follows the OS unless the user picked a theme (<html data-theme>, set in
+   hooks.ts). The two blocks below must stay identical. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #191919;
     --sidebar-bg: #202020;
     --text: #e6e6e4;
@@ -30,6 +32,22 @@
     --error-text: #ffb4b4;
     color-scheme: dark;
   }
+}
+
+:root[data-theme="dark"] {
+  --bg: #191919;
+  --sidebar-bg: #202020;
+  --text: #e6e6e4;
+  --text-muted: #8a8a87;
+  --hover: rgba(255, 255, 255, 0.06);
+  --selected: rgba(255, 255, 255, 0.1);
+  --border: rgba(255, 255, 255, 0.1);
+  --accent: #4a9eed;
+  --danger: #ff6b6b;
+  --danger-bg: rgba(255, 107, 107, 0.14);
+  --error-bg: #3a2222;
+  --error-text: #ffb4b4;
+  color-scheme: dark;
 }
 
 * {
@@ -105,6 +123,26 @@ button {
 .tree-row.selected {
   background: var(--selected);
   font-weight: 500;
+}
+
+/* Drag and drop: the page being dragged, and where it would land. */
+.tree-row.dragging {
+  opacity: 0.5;
+}
+
+.tree-row.drop-target,
+.top-level-drop.drop-target {
+  background: var(--selected);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.top-level-drop {
+  margin-top: 4px;
+  padding: 6px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--text-muted);
+  font-size: 13px;
 }
 
 .tree-title {

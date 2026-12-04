@@ -7,7 +7,10 @@ import "./styles.css";
 
 import App from "./App";
 import { IS_WEB } from "./api";
+import { applyTheme, getThemeChoice } from "./hooks";
 import { flushPendingSaves, hasSavesInFlight } from "./pendingSaves";
+
+applyTheme(getThemeChoice());
 
 if (IS_WEB) {
   // Browser: start pending saves when the tab is hidden, and ask before leaving
