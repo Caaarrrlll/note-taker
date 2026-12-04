@@ -744,9 +744,27 @@ button:disabled {
 
 /* ---------------------------------------------------------- server spaces */
 
+/* Tall dialogs (server settings): only the body scrolls, the header stays put and
+   the Save/Cancel row sticks to the bottom. The height leaves room for the
+   overlay's padding (10vh above, 16px below). */
 .dialog {
-  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  max-height: calc(90vh - 16px);
+}
+
+.dialog > .dialog-body {
+  min-height: 0;
   overflow-y: auto;
+}
+
+.dialog-body > .dialog-footer {
+  position: sticky;
+  bottom: -14px;
+  z-index: 1;
+  padding: 10px 0 14px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
 }
 
 .segmented {
