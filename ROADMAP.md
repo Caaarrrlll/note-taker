@@ -115,7 +115,7 @@ Move all data from one backend to another, for example from a local SQLite file 
 - [x] "Page" item in the `/` menu: creates a nested page and inserts a live link block to it (`pageLink`)
 - [x] Deleting a `pageLink` block moves its subpage to the trash. Undo, or pasting the link back, restores it.
 - [x] Pending saves (content and title) finish before the window closes (`onCloseRequested` + `pendingSaves.ts`, 3 s timeout)
-- [x] Move pages in the sidebar (drag and drop, uses `move_document`) _(drop onto a page to nest it; a strip at the bottom moves it back to the top level)_
+- [x] Move pages in the sidebar (drag and drop, uses `move_document`) _(drop onto a page to nest it; a strip at the bottom moves it back to the top level; checked with a real mouse in the desktop app in v0.7.1)_
 - [x] Manual page order (v0.6.2): drop on the top or bottom edge of a page to put the dragged page before or after it. Stored as `documents.sort_order` (migration 7; existing pages keep creation order); `move_document` takes an optional `position`, and new pages go last
 - [ ] Settings screen: per-space storage (see Phase 6)
 - [ ] Frontend tests (Vitest + mocked `invoke`) _(started in v0.7.0: `npm test` runs Vitest on the Obsidian converter (`web/src/obsidian/convert.test.ts`), in CI too; components and `invoke` not covered yet)_
@@ -132,7 +132,7 @@ Move all data from one backend to another, for example from a local SQLite file 
   - Folders become pages, with their notes nested inside; a note and a folder with the same name (`A.md` beside `A/`, or `A/A.md`) merge into one page. Hidden folders (`.obsidian`, `.trash`) are left out. The vault root is the folder holding `.obsidian/`, even when the user picks the folder above it (v0.7.1)
   - `[[Note]]` and `[[Note|alias]]` wikilinks become page links, resolved by path, note name or frontmatter alias after every page exists (unresolved links stay as plain text). A link alone on a line becomes a page block. Links to pages use the `notetaker-page:` scheme and open the page when clicked
   - YAML frontmatter is dropped from the content (tags/properties kept as a line of text until pages have properties)
-  - Callouts (`> [!note]`) become quotes; `![[embeds]]` and attachments wait for images/file attachments (stretch), and are listed in an import report instead
+  - Callouts (`> [!note]`) become quotes; `![[embeds]]` and attachments wait for Phase 9 (images and file attachments), and are listed in an import report instead
   - Imports into an empty space, or into a new top-level page, so nothing existing is overwritten; a report shows pages created and anything skipped
 - [ ] _TBD, future:_ Notion import (from Notion's Markdown & CSV export: pages and sub-pages, links between them; databases as plain tables at first)
 
@@ -308,8 +308,36 @@ Every release should offer an installer *and* a standalone (portable) build for 
 - [x] Auto-update (Tauri updater plugin + signed update manifests): quiet check at startup, "Check for updates…" in the space menu, install and restart. Updates come from the latest *published* release (`docs/releasing.md`); Windows installers and the Linux AppImage update themselves.
 - [ ] Single version source (`tauri.conf.json`, `package.json` and `Cargo.toml` are bumped by hand today)
 
+## Phase 9: Images and file attachments
+
+Goal: images and files in pages: upload, paste or drop them in the editor, and bring them along when importing from Obsidian (and later Notion). Today an import lists them in its report and skips them.
+
+**Design (kept simple):**
+- **Stored in the space's database**, in a new `attachments` table: `id`, `workspace_id`, `document_id` (FK, cascade), `file_name`, `mime_type`, `size`, `data` (binary), `created_at`.
+  - One place for everything, so it works the same for a SQLite file, a PostgreSQL/MariaDB space and a Note Taker server. Backups, `note-transfer` and "Move to Note Taker server" keep working.
+  - Downside: the database grows with the files. That is fine for notes-sized attachments; there is a per-file size limit (25 MB to start).
+  - MySQL/MariaDB needs `LONGBLOB` (plain `BLOB` stops at 64 KB). The migration branches on the backend for this one column.
+- **Blocks point at attachments** with an app URL, `notetaker-file:<id>`, like page links use `notetaker-page:`. BlockNote's `resolveFileUrl` turns it into something the window can load:
+  - web: `GET /api/files/<id>` (session cookie, ownership checked like pages)
+  - desktop: a custom protocol (`register_asynchronous_uri_scheme_protocol`) that reads the attachment from the space's database, or from the server for remote spaces (device token)
+- **Upload** through BlockNote's `uploadFile`: image, file, video and audio blocks, paste and drop.
+  - desktop: a command that takes the raw bytes (Tauri v2 raw request body, not a JSON number array)
+  - web: `POST /api/files?documentId=…` with the raw body, a size limit, and the usual CSRF header
+- **Safety:** files are served with their stored MIME type, `X-Content-Type-Options: nosniff`, and `Content-Disposition: attachment` for anything that isn't a safe image type. SVG and HTML are never shown inline, because they can run scripts.
+- **Clean-up:** attachments go with their page when it is deleted forever (FK cascade). Attachments that no page references any more (an image block was removed) are swept when a page is deleted forever, and by a "Clean up unused files" action later.
+
+**Steps:**
+- [ ] Migration + entity + `attachment_service` (create, get with ownership check, delete unreferenced), tests on all four backends
+- [ ] note-server: `POST /api/files`, `GET /api/files/<id>`, body limit, headers above; HTTP tests
+- [ ] Desktop: upload command + `notetaker-file` protocol for local, database and remote spaces
+- [ ] Editor: `uploadFile` + `resolveFileUrl`; image/file blocks, paste and drop work
+- [ ] `note-transfer` and `copy_to_remote` copy attachments (and check counts)
+- [ ] Obsidian import: upload the vault's attachments and turn `![[image.png]]`, `![](path)` and `![[file.pdf]]` into image/file blocks. Embeds are matched like Obsidian does: by path, else by file name anywhere in the vault (a note's image can sit in another folder). `![[Other note]]` (embedding a note) becomes a page link block. The report then lists only what is still missing
+- [ ] Docs: database.md (table, size), self-hosting.md (storage growth, backups)
+
+Not in this phase: image editing, thumbnails, storing files outside the database (S3, folders). Revisit only if databases get too big in practice.
+
 ## Later / stretch
 
-- [ ] Images and file attachments
 - [ ] Links between pages and backlinks
 - [ ] Sync across devices
