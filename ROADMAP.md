@@ -129,7 +129,7 @@ Move all data from one backend to another, for example from a local SQLite file 
 - [x] Light and dark theme _(follows the OS by default; space menu → Theme: System / Light / Dark, saved per device)_
 - [ ] Markdown import and export
 - [x] Obsidian import (v0.7.0): pick a vault folder and import it into a space (space menu → Import from Obsidian…). Runs in the frontend through the normal commands, so it works for every kind of space and in the web app. Notes are parsed with BlockNote's Markdown parser after converting Obsidian syntax (`web/src/obsidian/`)
-  - Folders become pages, with their notes nested inside; a note and a folder with the same name (`A.md` beside `A/`, or `A/A.md`) merge into one page. Hidden folders (`.obsidian`, `.trash`) are left out
+  - Folders become pages, with their notes nested inside; a note and a folder with the same name (`A.md` beside `A/`, or `A/A.md`) merge into one page. Hidden folders (`.obsidian`, `.trash`) are left out. The vault root is the folder holding `.obsidian/`, even when the user picks the folder above it (v0.7.1)
   - `[[Note]]` and `[[Note|alias]]` wikilinks become page links, resolved by path, note name or frontmatter alias after every page exists (unresolved links stay as plain text). A link alone on a line becomes a page block. Links to pages use the `notetaker-page:` scheme and open the page when clicked
   - YAML frontmatter is dropped from the content (tags/properties kept as a line of text until pages have properties)
   - Callouts (`> [!note]`) become quotes; `![[embeds]]` and attachments wait for images/file attachments (stretch), and are listed in an import report instead

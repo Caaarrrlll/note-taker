@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { errorMessage, type SpaceApi } from "../api";
+import { findVaultRoot } from "../obsidian/convert";
 import { importVault, summarize, type ImportReport, type VaultFile } from "../obsidian/importVault";
 
 interface ImportDialogProps {
@@ -43,11 +44,16 @@ export function ImportDialog({ api, workspaceId, spaceHasPages, onImported, onCl
   const choose = (list: FileList | null) => {
     const files = [...(list ?? [])];
     if (!files.length) return;
-    // webkitRelativePath is "<vault folder>/<path inside the vault>".
-    const name = files[0].webkitRelativePath.split("/")[0] || "Obsidian vault";
+    // webkitRelativePath is "<chosen folder>/<path inside it>". The vault is the
+    // folder holding .obsidian (which may be inside the chosen one), else the chosen folder.
+    const paths = files.map((f) => f.webkitRelativePath);
+    const root = findVaultRoot(paths) || paths[0].split("/")[0];
+    const prefix = `${root}/`;
     setVault({
-      name,
-      files: files.map((f) => ({ path: f.webkitRelativePath.split("/").slice(1).join("/"), read: () => f.text() })),
+      name: root.slice(root.lastIndexOf("/") + 1) || "Obsidian vault",
+      files: files
+        .filter((f) => f.webkitRelativePath.startsWith(prefix))
+        .map((f) => ({ path: f.webkitRelativePath.slice(prefix.length), read: () => f.text() })),
     });
     setPhase({ kind: "choose" });
   };

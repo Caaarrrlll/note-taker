@@ -25,6 +25,24 @@ const dirName = (path: string) => (path.includes("/") ? path.slice(0, path.lastI
 const title = (name: string) => name.slice(0, MAX_TITLE);
 
 /**
+ * The vault folder among the chosen files: the shallowest folder holding
+ * `.obsidian/` ("" for the top), so picking the folder above a vault still
+ * gives vault-relative paths (links like `[[Folder/Note]]` depend on them).
+ * `null` when there is no `.obsidian` folder.
+ */
+export function findVaultRoot(paths: string[]): string | null {
+  let root: string | null = null;
+  for (const path of paths) {
+    const parts = path.split("/");
+    const at = parts.indexOf(".obsidian");
+    if (at < 0 || at === parts.length - 1) continue;
+    const dir = parts.slice(0, at).join("/");
+    if (root === null || at < (root ? root.split("/").length : 0)) root = dir;
+  }
+  return root;
+}
+
+/**
  * The page tree for a vault. `paths` are relative to the vault folder, with `/`.
  * Folders become pages holding their notes. A "folder note" (`A.md` next to
  * folder `A`, or `A/A.md` inside it) becomes the folder's own page. Hidden
