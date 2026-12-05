@@ -13,6 +13,13 @@ export const GROW_MARGIN = 80;
 export const COLORS = ["default", "red", "blue", "green"] as const;
 export type StrokeColor = (typeof COLORS)[number];
 export const SIZES = [3, 6, 12] as const;
+/** Stroke colours; "default" is the text colour on screen and dark grey in exports. */
+export const COLOR_VALUES: Record<StrokeColor, string> = {
+  default: "#222222",
+  red: "#e03e3e",
+  blue: "#2e7bd6",
+  green: "#2f9e72",
+};
 
 export interface Stroke {
   color: StrokeColor;
@@ -90,4 +97,13 @@ export function bottomOf(strokes: Stroke[]): number {
     for (let i = 1; i < s.points.length; i += 3) bottom = Math.max(bottom, s.points[i] + s.size);
   }
   return bottom;
+}
+
+/** A drawing as a standalone SVG file (for export); the theme colour becomes dark grey. */
+export function drawingSvg(strokes: Stroke[], height: number): string {
+  const paths = strokes.map((s) => `  <path d="${strokePath(s)}" fill="${COLOR_VALUES[s.color]}"/>`).join("\n");
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${DRAWING_WIDTH} ${height}" ` +
+    `width="${DRAWING_WIDTH}" height="${height}">\n${paths}\n</svg>\n`
+  );
 }

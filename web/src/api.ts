@@ -279,6 +279,25 @@ export function spaceApi(spaceId: string) {
 
 export type SpaceApi = ReturnType<typeof spaceApi>;
 
+/**
+ * Save a file the app made (an export): the browser downloads it; the desktop
+ * app asks where to save it. Returns false if the user cancelled.
+ */
+export async function saveFile(data: Uint8Array<ArrayBuffer>, fileName: string): Promise<boolean> {
+  if (IS_WEB) {
+    const url = URL.createObjectURL(new Blob([data]));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return true;
+  }
+  return tauriInvoke<boolean>("save_export", data, {
+    headers: { "file-name": encodeURIComponent(fileName) },
+  });
+}
+
 export interface AuthStatus {
   /** No accounts yet: the first visitor creates one. */
   needsSetup: boolean;

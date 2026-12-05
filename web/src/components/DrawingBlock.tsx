@@ -3,6 +3,7 @@ import { createReactBlockSpec } from "@blocknote/react";
 
 import {
   bottomOf,
+  COLOR_VALUES as EXPORT_COLORS,
   COLORS,
   DEFAULT_HEIGHT,
   DRAWING_WIDTH,
@@ -38,12 +39,8 @@ export const createDrawingBlock = createReactBlockSpec(
   },
 );
 
-const COLOR_VALUES: Record<StrokeColor, string> = {
-  default: "currentColor",
-  red: "#e03e3e",
-  blue: "#2e7bd6",
-  green: "#2f9e72",
-};
+/** On screen the default colour follows the theme's text colour. */
+const COLOR_VALUES: Record<StrokeColor, string> = { ...EXPORT_COLORS, default: "currentColor" };
 const COLOR_NAMES: Record<StrokeColor, string> = {
   default: "Text colour",
   red: "Red",

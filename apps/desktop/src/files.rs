@@ -7,11 +7,14 @@
 //!   `convertFileSrc("<space id>/<file id>", "notetaker-file")`.
 //!
 //! Both work for every kind of space; remote spaces go to the server.
+//!
+//! `save_export` saves a Markdown export (a zip) where the user picks.
 
 use percent_encoding::percent_decode_str;
 use tauri::http::{header, Response, StatusCode};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Manager, Runtime, State};
+use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
 use note_core::api::AttachmentResponse;
@@ -33,6 +36,30 @@ fn header_text(request: &Request<'_>, name: &str) -> AppResult<String> {
         .decode_utf8()
         .map(|text| text.into_owned())
         .map_err(|_| AppError::Invalid(format!("Invalid {name}")))
+}
+
+/// Save an export (body: the zip's bytes) where the user picks in a Save
+/// dialog; header `file-name` (percent-encoded) is the suggested name. The
+/// path always comes from the dialog, never from the page. Returns false when
+/// the dialog is cancelled.
+#[tauri::command]
+pub async fn save_export(app: AppHandle, request: Request<'_>) -> AppResult<bool> {
+    let file_name = header_text(&request, "file-name")?;
+    let InvokeBody::Raw(data) = request.body() else {
+        return Err(AppError::Invalid("Expected the file's bytes".into()));
+    };
+    let data = data.clone();
+
+    let dialog = app.dialog().file().set_file_name(&file_name).add_filter("Zip archive", &["zip"]);
+    let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_save_file())
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let Some(picked) = picked else {
+        return Ok(false);
+    };
+    let path = picked.into_path().map_err(|e| AppError::Internal(e.to_string()))?;
+    std::fs::write(&path, data).map_err(|e| AppError::Internal(format!("Couldn't save {}: {e}", path.display())))?;
+    Ok(true)
 }
 
 /// Store a file in the space's workspace. Body: the file's bytes. Headers

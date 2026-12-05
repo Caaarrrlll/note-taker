@@ -212,6 +212,9 @@ export interface ConvertedNote {
   files: string[];
 }
 
+// [label](path/to/Note.md), not an image and not a web link.
+const MD_NOTE_LINK = /(?<!!)\[([^\]]*)\]\((?![a-z][\w+.-]*:)(<[^>]*\.md>|[^)\s]*\.md)(?:#[^)]*)?\)/i;
+
 // [[target#heading^block|alias]]
 const WIKILINK = /\[\[([^\]|#^]*)((?:#|\^)[^\]|]*)?(?:\|([^\]]*))?\]\]/g;
 
@@ -219,6 +222,7 @@ const WIKILINK = /\[\[([^\]|#^]*)((?:#|\^)[^\]|]*)?(?:\|([^\]]*))?\]\]/g;
  * Turn an Obsidian note into Markdown that BlockNote understands.
  * - frontmatter: dropped from the text; tags and other properties become a line at the top
  * - `[[links]]` alone on a line become "page" blocks; inline ones become links to the page
+ * - Markdown links to notes (`[Note](Folder/Note.md)`, relative to the note) do the same
  * - callouts (`> [!note] Title`) become quotes with a bold heading
  * - `![[file.png]]`, `![](file.png)` and `![[file.pdf]]` become file markers (image/file blocks);
  *   `![[Other note]]` becomes a page block; embeds of missing files become a short note
@@ -260,6 +264,12 @@ export function convertNote(
     return inline ? `[${escapeLabel(label)}](${PAGE_LINK_SCHEME}${id})` : `${PAGE_BLOCK_MARKER}${id}`;
   };
 
+  /** A note for a Markdown link's target (relative to this note, else by path or name). */
+  const resolveMarkdown = (src: string) => {
+    const target = markdownSrc(src);
+    return resolve(normalizePath(`${dirName(notePath)}/${target}`)) ?? resolve(target);
+  };
+
   const lines: string[] = [];
   const header = propsLine(props);
   if (header) lines.push(header, "");
@@ -286,6 +296,12 @@ export function convertNote(
       lines.push("", link(only[1], only[2], only[3], false), "");
       continue;
     }
+    const onlyMarkdown = new RegExp(`^\\s*${MD_NOTE_LINK.source}\\s*$`, "i").exec(line);
+    const onlyId = onlyMarkdown && resolveMarkdown(onlyMarkdown[2]);
+    if (onlyId) {
+      lines.push("", `${PAGE_BLOCK_MARKER}${onlyId}`, "");
+      continue;
+    }
     line = line.replace(/^(\s*(?:>\s*)+)\[!([\w-]+)\][+-]?\s*(.*)$/, (_m, quote: string, kind: string, heading: string) => {
       const name = kind.charAt(0).toUpperCase() + kind.slice(1).toLowerCase();
       return `${quote}**${heading.trim() ? `${name}: ${heading.trim()}` : name}**`;
@@ -293,6 +309,10 @@ export function convertNote(
     line = line.replace(/!\[\[([^\]]*)\]\]/g, (_m, target: string) => embed(target.split("|")[0].split("#")[0].trim()));
     line = line.replace(/!\[([^\]]*)\]\((?!https?:)([^)]*)\)/g, (_m, _alt: string, src: string) => embed(markdownSrc(src)));
     line = line.replace(WIKILINK, (_m, target: string, anchor?: string, alias?: string) => link(target, anchor, alias, true));
+    line = line.replace(new RegExp(MD_NOTE_LINK.source, "gi"), (m, label: string, src: string) => {
+      const id = resolveMarkdown(src);
+      return id ? `[${label}](${PAGE_LINK_SCHEME}${id})` : m;
+    });
     line = line.replace(/==([^=\n]+)==/g, "$1");
     lines.push(line);
   }
