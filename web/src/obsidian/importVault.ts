@@ -3,12 +3,14 @@
 // server) and in both the desktop and the web app.
 import { BlockNoteEditor } from "@blocknote/core";
 
-import type { BlockInput, SpaceApi } from "../api";
+import { errorMessage, type BlockInput, type SpaceApi } from "../api";
 import { isValidLink, schema } from "../editorSchema";
 import {
   aliasesOf,
   buildTree,
   convertNote,
+  FILE_BLOCK_MARKER,
+  makeFileResolver,
   makeResolver,
   PAGE_BLOCK_MARKER,
   type VaultNode,
@@ -17,8 +19,7 @@ import {
 /** A file from the chosen vault folder; `path` is relative to the vault, with `/`. */
 export interface VaultFile {
   path: string;
-  /** Contents; only read for Markdown notes. */
-  read: () => Promise<string>;
+  file: Blob;
 }
 
 export interface ImportReport {
@@ -27,9 +28,13 @@ export interface ImportReport {
   firstPageId: string | null;
   /** Wikilinks to notes that aren't in the vault, per note. */
   unresolved: { note: string; targets: string[] }[];
-  /** Embeds and local images that weren't imported, per note. */
+  /** Embeds and local images whose file isn't in the vault, per note. */
   embeds: { note: string; targets: string[] }[];
-  /** Attachments and other non-Markdown files. */
+  /** Images and files uploaded (each once, however many notes use it). */
+  files: number;
+  /** Files that couldn't be uploaded (too big, for example). */
+  failedFiles: { path: string; message: string }[];
+  /** Non-Markdown files no note uses. */
   skippedFiles: string[];
 }
 
@@ -73,12 +78,20 @@ export async function importVault(
     });
   collect(roots);
   for (const node of nodes) {
-    if (node.notePath) texts.set(node.notePath, await byPath.get(node.notePath)!.read());
+    if (node.notePath) texts.set(node.notePath, await byPath.get(node.notePath)!.file.text());
   }
 
   const total = nodes.length + (containerTitle ? 1 : 0);
   let done = 0;
-  const report: ImportReport = { pages: 0, firstPageId: null, unresolved: [], embeds: [], skippedFiles: skipped };
+  const report: ImportReport = {
+    pages: 0,
+    firstPageId: null,
+    unresolved: [],
+    embeds: [],
+    files: 0,
+    failedFiles: [],
+    skippedFiles: [],
+  };
 
   // 1. Create every page (parents first), so links can point anywhere.
   const ids = new Map<VaultNode, string>();
@@ -105,34 +118,69 @@ export async function importVault(
       .filter((n) => n.notePath)
       .map((n) => ({ path: n.notePath!, id: ids.get(n)!, aliases: aliasesOf(texts.get(n.notePath!)!) })),
   );
+  const resolveFile = makeFileResolver(skipped);
   const editor = BlockNoteEditor.create({ schema, links: { isValidLink } });
   const pageBlock = (pageId: string): BlockInput => {
     const id = crypto.randomUUID();
     return { id, blockType: "pageLink", content: { id, type: "pageLink", props: { pageId }, children: [] } };
   };
 
+  // Each file is uploaded once, the first time a note uses it.
+  const uploads = new Map<string, Promise<BlockInput | null>>();
+  const fileBlock = (path: string): Promise<BlockInput | null> => {
+    let upload = uploads.get(path);
+    if (!upload) {
+      const file = byPath.get(path)!.file;
+      const name = path.slice(path.lastIndexOf("/") + 1);
+      upload = api.uploadFile(workspaceId, file, name).then(
+        (uploaded) => {
+          report.files++;
+          const kind = uploaded.mimeType.split("/")[0];
+          const type = kind === "image" || kind === "video" || kind === "audio" ? kind : "file";
+          const id = crypto.randomUUID();
+          return { id, blockType: type, content: { id, type, props: { url: uploaded.url, name }, children: [] } };
+        },
+        (e) => {
+          report.failedFiles.push({ path, message: errorMessage(e) });
+          return null;
+        },
+      );
+      uploads.set(path, upload);
+    }
+    return upload;
+  };
+
   for (const node of nodes) {
     const blocks: BlockInput[] = [];
     if (node.notePath) {
-      const converted = convertNote(texts.get(node.notePath)!, resolve);
+      const converted = convertNote(texts.get(node.notePath)!, resolve, resolveFile, node.notePath);
       if (converted.unresolved.length) report.unresolved.push({ note: node.notePath, targets: converted.unresolved });
       if (converted.skippedEmbeds.length) report.embeds.push({ note: node.notePath, targets: converted.skippedEmbeds });
       for (const block of editor.tryParseMarkdownToBlocks(converted.markdown)) {
-        const pageId = markerPageId(block);
-        blocks.push(pageId ? pageBlock(pageId) : { id: block.id, blockType: block.type, content: block });
+        const pageId = marker(block, PAGE_BLOCK_MARKER);
+        const fileIndex = marker(block, FILE_BLOCK_MARKER);
+        if (pageId) {
+          blocks.push(pageBlock(pageId));
+        } else if (fileIndex) {
+          const file = await fileBlock(converted.files[Number(fileIndex)]);
+          if (file) blocks.push(file);
+        } else {
+          blocks.push({ id: block.id, blockType: block.type, content: block });
+        }
       }
     }
     node.children.forEach((child) => blocks.push(pageBlock(ids.get(child)!)));
     if (blocks.length) await api.saveDocumentBlocks(ids.get(node)!, blocks);
   }
   if (containerId) await api.saveDocumentBlocks(containerId, roots.map((n) => pageBlock(ids.get(n)!)));
+  report.skippedFiles = skipped.filter((path) => !uploads.has(path));
   return report;
 }
 
-/** The page ID of a paragraph that holds only a page-block marker. */
-function markerPageId(block: { type: string; content?: unknown }): string | null {
+/** What follows `prefix` in a paragraph that holds only a marker (page ID or file index). */
+function marker(block: { type: string; content?: unknown }, prefix: string): string | null {
   if (block.type !== "paragraph" || !Array.isArray(block.content) || block.content.length !== 1) return null;
   const only = block.content[0] as { type?: string; text?: string };
   const text = only.type === "text" ? (only.text ?? "").trim() : "";
-  return text.startsWith(PAGE_BLOCK_MARKER) ? text.slice(PAGE_BLOCK_MARKER.length) : null;
+  return text.startsWith(prefix) ? text.slice(prefix.length) : null;
 }

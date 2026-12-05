@@ -95,8 +95,8 @@ async fn run(args: Args) -> Result<(), String> {
         .map_err(|e| format!("Can't open the source: {e}"))?;
     let counts = transfer::count(&source).await.map_err(|e| e.to_string())?;
     println!(
-        "Source: {} user(s), {} workspace(s), {} page(s), {} block(s)",
-        counts.users, counts.workspaces, counts.documents, counts.blocks
+        "Source: {} user(s), {} workspace(s), {} page(s), {} block(s), {} file(s)",
+        counts.users, counts.workspaces, counts.documents, counts.blocks, counts.attachments
     );
 
     if args.dry_run {
@@ -122,8 +122,8 @@ async fn run(args: Args) -> Result<(), String> {
 
     let copied = transfer::copy_all(&source, &target).await.map_err(|e| e.to_string())?;
     println!(
-        "Copied and checked: {} user(s), {} workspace(s), {} page(s), {} block(s).",
-        copied.users, copied.workspaces, copied.documents, copied.blocks
+        "Copied and checked: {} user(s), {} workspace(s), {} page(s), {} block(s), {} file(s).",
+        copied.users, copied.workspaces, copied.documents, copied.blocks, copied.attachments
     );
     Ok(())
 }

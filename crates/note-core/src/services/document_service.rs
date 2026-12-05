@@ -237,7 +237,7 @@ pub async fn restore_document<C: ConnectionTrait>(db: &C, user_id: Uuid, id: Uui
 }
 
 /// Permanently delete a page that is in the trash, with its nested pages and
-/// all their content. Returns the deleted IDs.
+/// all their content (and files no other page uses). Returns the deleted IDs.
 pub async fn delete_document_permanently<C: ConnectionTrait>(db: &C, user_id: Uuid, id: Uuid) -> AppResult<Vec<Uuid>> {
     let doc = get_owned_document(db, user_id, id).await?;
     if !doc.is_archived {
@@ -254,5 +254,7 @@ pub async fn delete_document_permanently<C: ConnectionTrait>(db: &C, user_id: Uu
             .exec(db)
             .await?;
     }
+    // Files only those pages used go too.
+    super::attachment_service::delete_unused_attachments(db, user_id, doc.workspace_id).await?;
     Ok(ids)
 }

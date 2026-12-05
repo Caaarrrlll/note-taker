@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::entities::{blocks, device_tokens, documents, users, workspaces};
+use crate::entities::{attachments, blocks, device_tokens, documents, users, workspaces};
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +19,24 @@ pub struct UserResponse {
 impl From<users::Model> for UserResponse {
     fn from(m: users::Model) -> Self {
         Self { id: m.id, email: m.email, display_name: m.display_name, is_local: m.is_local }
+    }
+}
+
+/// An uploaded file; `url` (`notetaker-file:<id>`) is what blocks store.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentResponse {
+    pub id: Uuid,
+    pub file_name: String,
+    pub mime_type: String,
+    pub size: i64,
+    pub url: String,
+}
+
+impl From<attachments::Model> for AttachmentResponse {
+    fn from(m: attachments::Model) -> Self {
+        let url = format!("{}{}", crate::services::attachment_service::FILE_URL_SCHEME, m.id);
+        Self { id: m.id, file_name: m.file_name, mime_type: m.mime_type, size: m.size, url }
     }
 }
 

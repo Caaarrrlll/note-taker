@@ -363,3 +363,95 @@ async fn desktop_devices_sign_in_use_and_get_revoked() {
     let locked = call(&app, "/api/auth/login", Some(browser_login), None).await;
     assert_eq!(locked.status, StatusCode::TOO_MANY_REQUESTS, "device and browser sign-ins share the limit");
 }
+
+/// Raw request for the file routes: (status, headers, body bytes).
+async fn raw(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    headers: &[(&str, &str)],
+    body: Vec<u8>,
+) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let mut req = Request::builder().uri(uri).method(method);
+    for (name, value) in headers {
+        req = req.header(*name, *value);
+    }
+    let res = app.clone().oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
+    let status = res.status();
+    let headers = res.headers().clone();
+    (status, headers, res.into_body().collect().await.unwrap().to_bytes().to_vec())
+}
+
+#[tokio::test]
+async fn files_upload_download_and_stay_private() {
+    let app = test_app(true).await;
+    let alice = setup(&app, "alice@example.com").await;
+    let alice_cookie = format!("{SESSION_COOKIE}={alice}");
+    let ws = call(&app, "/api/list_workspaces", Some(json!({})), Some(&alice)).await.body[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let png = vec![137u8, 80, 78, 71, 0, 1, 2];
+
+    // Upload: needs the CSRF header and a session.
+    let uri = format!("/api/files?workspaceId={ws}&name=My%20photo.png");
+    let (status, _, _) = raw(&app, "POST", &uri, &[("content-type", "image/png"), ("cookie", &alice_cookie)], png.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = raw(&app, "POST", &uri, &[(CSRF_HEADER, CSRF_VALUE), ("content-type", "image/png")], png.clone()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, body) = raw(
+        &app,
+        "POST",
+        &uri,
+        &[(CSRF_HEADER, CSRF_VALUE), ("content-type", "image/png"), ("cookie", &alice_cookie)],
+        png.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let file: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(file["fileName"], "My photo.png");
+    assert_eq!(file["size"], 7);
+    let id = file["id"].as_str().unwrap().to_string();
+    assert_eq!(file["url"], format!("notetaker-file:{id}"));
+
+    // Download: the owner gets it inline, with safe headers.
+    let (status, headers, body) = raw(&app, "GET", &format!("/api/files/{id}"), &[("cookie", &alice_cookie)], vec![]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, png);
+    assert_eq!(headers["content-type"], "image/png");
+    assert_eq!(headers["content-disposition"], "inline; filename*=UTF-8''My%20photo.png");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert!(headers["content-security-policy"].to_str().unwrap().contains("sandbox"));
+
+    // SVG (can run scripts) is only offered as a download.
+    let svg_uri = format!("/api/files?workspaceId={ws}&name=logo.svg");
+    let (_, _, body) = raw(
+        &app,
+        "POST",
+        &svg_uri,
+        &[(CSRF_HEADER, CSRF_VALUE), ("content-type", "image/svg+xml"), ("cookie", &alice_cookie)],
+        b"<svg/>".to_vec(),
+    )
+    .await;
+    let svg: Value = serde_json::from_slice(&body).unwrap();
+    let (_, headers, _) =
+        raw(&app, "GET", &format!("/api/files/{}", svg["id"].as_str().unwrap()), &[("cookie", &alice_cookie)], vec![]).await;
+    assert!(headers["content-disposition"].to_str().unwrap().starts_with("attachment;"));
+
+    // Nobody else can read it or upload into Alice's workspace.
+    let bob = token(&call(&app, "/api/auth/register", Some(account("bob@example.com")), None).await.cookie.unwrap());
+    let bob_cookie = format!("{SESSION_COOKIE}={bob}");
+    let (status, _, _) = raw(&app, "GET", &format!("/api/files/{id}"), &[("cookie", &bob_cookie)], vec![]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = raw(&app, "GET", &format!("/api/files/{id}"), &[], vec![]).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, _) = raw(
+        &app,
+        "POST",
+        &uri,
+        &[(CSRF_HEADER, CSRF_VALUE), ("content-type", "image/png"), ("cookie", &bob_cookie)],
+        png,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

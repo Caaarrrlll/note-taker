@@ -45,6 +45,7 @@ erDiagram
     workspaces ||--o{ documents : "contains"
     documents ||--o{ documents : "parent of (nested pages)"
     documents ||--o{ blocks : "made of"
+    workspaces ||--o{ attachments : "files used in its pages"
 
     users {
         uuid id PK
@@ -85,6 +86,17 @@ erDiagram
         timestamp updated_at
     }
 
+    attachments {
+        uuid id PK "blocks refer to it as notetaker-file:<id>"
+        uuid workspace_id FK "workspaces.id, cascade delete"
+        varchar(255) file_name
+        varchar(255) mime_type "image/png, application/pdf, ..."
+        bigint size "bytes, at most 15 MB"
+        blob data "the file itself"
+        timestamp created_at
+        timestamp updated_at
+    }
+
     device_tokens {
         uuid id PK
         varchar(64) token_hash UK "SHA-256 of the device token"
@@ -121,6 +133,10 @@ SeaORM also keeps a `seaql_migrations` table with the migrations already applied
   - Each top-level block of a page is one row, ordered by `sort_order`.
   - Nested content, such as list children, stays inside that block's `content` JSON.
   - Saving a page compares the editor's blocks with these rows and writes only the changes.
+- **attachments**
+  - Images and files used in pages, stored in the database with the notes, so every kind of space keeps its files and backups need nothing extra. Each file is at most 15 MB (MariaDB refuses larger packets by default).
+  - They belong to a workspace, not a page: an image block copied to another page keeps working. Blocks refer to a file as `notetaker-file:<id>` (in an image or file block's `url`).
+  - Files no page uses any more are deleted when a page is deleted forever. Pages in the trash still count as using their files, and files younger than an hour are kept (the block that uses a new upload is saved a moment later).
 - **device_tokens**
   - Only used by `note-server`: desktop apps in remote mode sign in once and send `Authorization: Bearer <token>`.
   - Only the hash is stored. Each device can be removed on its own (web app → Devices).
@@ -141,6 +157,7 @@ On a work server, someone else usually manages database users, so this may need 
 ## Moving notes between storages
 
 `note_core::transfer::copy_all` copies a whole notes database to an **empty** one, in any direction between SQLite, PostgreSQL and MariaDB/MySQL:
+- It copies files (attachments) too, one at a time.
 - It keeps every id, parent link and timestamp. Timestamps can lose precision below a microsecond on servers.
 - It writes everything in one transaction, then compares the row counts.
 - The source is only read. Web sessions aren't copied.
@@ -163,8 +180,8 @@ Two ways to use it:
 | Deleted | Also removed |
 |---|---|
 | a user | their workspaces, sessions, and everything in those workspaces |
-| a workspace | its pages and their blocks |
-| a page (delete forever) | its blocks; nested pages are deleted with it by the app |
+| a workspace | its pages, their blocks and its files |
+| a page (delete forever) | its blocks; nested pages are deleted with it by the app, then files no page uses any more |
 | a parent page row | children's `parent_id` becomes NULL (database rule, as a safety net) |
 
 ## Types per database
@@ -177,3 +194,4 @@ The same migration creates matching types on each backend:
 | timestamps | `timestamptz` | `DATETIME(6)` (UTC) | text (UTC) |
 | `json` | `jsonb` | `json` | text |
 | `varchar(n)` | `varchar(n)` | `varchar(n)` | text |
+| `blob` (file data) | `bytea` | `LONGBLOB` | blob |

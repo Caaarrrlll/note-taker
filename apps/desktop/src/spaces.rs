@@ -1054,9 +1054,16 @@ mod tests {
                 "children": [{ "type": "pageLink", "props": { "pageId": b.id.to_string() }, "children": [] }]
             });
             let text = json!({ "type": "paragraph", "content": [{ "type": "text", "text": "hello" }] });
+            let photo = note_core::services::attachment_service::create_attachment(
+                &local, user.id, ws.id, "photo.png", "image/png", vec![137, 80, 78, 71],
+            )
+            .await
+            .unwrap();
+            let image = json!({ "type": "image", "props": { "url": format!("notetaker-file:{}", photo.id) } });
             block_service::save_document_blocks(&local, user.id, c.id, vec![
                 BlockInput { id: None, block_type: "paragraph".into(), content: text },
                 BlockInput { id: None, block_type: "bulletListItem".into(), content: link },
+                BlockInput { id: None, block_type: "image".into(), content: image },
             ])
             .await
             .unwrap();
@@ -1075,7 +1082,7 @@ mod tests {
             let target = Spaces::link_workspace(&client, "Personal", None).await.unwrap();
 
             let report = remote::copy_to_remote(&local, user.id, &client, target).await.unwrap();
-            assert_eq!(report, remote::CopyReport { pages: 5, blocks: 2 });
+            assert_eq!(report, remote::CopyReport { pages: 5, blocks: 3, files: 1 });
 
             let live: Vec<DocumentResponse> = client.call("list_documents", json!({ "workspaceId": target })).await.unwrap();
             let trash: Vec<DocumentResponse> =
@@ -1093,6 +1100,11 @@ mod tests {
             let blocks: Vec<BlockResponse> = client.call("get_document_blocks", json!({ "documentId": nc.id })).await.unwrap();
             let linked = &blocks[1].content["children"][0]["props"]["pageId"];
             assert_eq!(linked, &json!(nb.id.to_string()), "page link points at the copied page");
+            let url = blocks[2].content["props"]["url"].as_str().unwrap();
+            let new_file = uuid::Uuid::parse_str(url.strip_prefix("notetaker-file:").unwrap()).unwrap();
+            assert_ne!(new_file, photo.id, "image points at the uploaded copy");
+            let (mime, _, data) = client.download(new_file).await.unwrap();
+            assert_eq!((mime.as_str(), data), ("image/png", vec![137, 80, 78, 71]));
 
             // A second copy into the same (now non-empty) workspace is refused.
             let again = remote::copy_to_remote(&local, user.id, &client, target).await;

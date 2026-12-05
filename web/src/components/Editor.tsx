@@ -82,10 +82,23 @@ function LoadedEditor({ documentId, initialContent, onError, onStatus }: LoadedE
         if (!href) return false;
         const pageId = linkedPageId(href);
         if (pageId) pagesRef.current.openPage(pageId);
-        else window.open(href, "_blank", "noopener,noreferrer");
+        else window.open(pagesRef.current.api.fileSrc(href), "_blank", "noopener,noreferrer");
         return true;
       },
     },
+    // Images and files are stored with the notes (notetaker-file:<id>).
+    uploadFile: async (file) => {
+      const { api, docsById } = pagesRef.current;
+      const workspaceId = docsById.get(documentId)?.workspaceId;
+      try {
+        if (!workspaceId) throw { kind: "notFound", message: "Page not found" };
+        return (await api.uploadFile(workspaceId, file, file.name)).url;
+      } catch (e) {
+        onError(e);
+        throw e;
+      }
+    },
+    resolveFileUrl: async (url) => pagesRef.current.api.fileSrc(url),
   });
   const theme = useColorScheme();
 

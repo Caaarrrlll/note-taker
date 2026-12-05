@@ -5,7 +5,7 @@
 // Two transports, chosen at build time:
 // - desktop: Tauri `invoke`
 // - web (`vite --mode web`): `POST /api/<command>` on note-server, same names and JSON
-import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke as tauriInvoke } from "@tauri-apps/api/core";
 
 export const IS_WEB = import.meta.env.MODE === "web";
 
@@ -19,6 +19,10 @@ async function post<T>(path: string, args: Record<string, unknown>): Promise<T> 
     headers: { "Content-Type": "application/json", "X-Requested-With": "note-taker" },
     body: JSON.stringify(args),
   });
+  return readResponse<T>(res);
+}
+
+async function readResponse<T>(res: Response): Promise<T> {
   const text = await res.text();
   const body = text ? JSON.parse(text) : undefined;
   if (!res.ok) {
@@ -62,6 +66,18 @@ export interface StoredBlock {
   /** The editor's JSON for this block (including nested children). */
   content: unknown;
 }
+
+/** An uploaded image or file; blocks store its `url` (`notetaker-file:<id>`). */
+export interface Attachment {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  url: string;
+}
+
+/** How blocks refer to an uploaded file. */
+export const FILE_URL_SCHEME = "notetaker-file:";
 
 export interface BlockInput {
   id?: string;
@@ -219,6 +235,36 @@ export function spaceApi(spaceId: string) {
     getDocumentBlocks: (documentId: string) => call<StoredBlock[]>("get_document_blocks", { documentId }),
     saveDocumentBlocks: (documentId: string, blocks: BlockInput[]) =>
       call<void>("save_document_blocks", { documentId, blocks }),
+
+    /** Store a file in the workspace (max 15 MB); blocks then use its `url`. */
+    uploadFile: async (workspaceId: string, file: Blob, fileName: string): Promise<Attachment> => {
+      const mimeType = file.type || "application/octet-stream";
+      if (IS_WEB) {
+        const query = `workspaceId=${encodeURIComponent(workspaceId)}&name=${encodeURIComponent(fileName)}`;
+        const res = await fetch(`/api/files?${query}`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": mimeType, "X-Requested-With": "note-taker" },
+          body: file,
+        });
+        return readResponse<Attachment>(res);
+      }
+      // Raw bytes (not a JSON number array); details in headers.
+      return tauriInvoke<Attachment>("upload_attachment", new Uint8Array(await file.arrayBuffer()), {
+        headers: {
+          "space-id": encodeURIComponent(spaceId),
+          "workspace-id": encodeURIComponent(workspaceId),
+          "file-name": encodeURIComponent(fileName),
+          "mime-type": encodeURIComponent(mimeType),
+        },
+      });
+    },
+    /** A URL the window can load for a block's file URL; other URLs are returned unchanged. */
+    fileSrc: (url: string): string => {
+      if (!url.startsWith(FILE_URL_SCHEME)) return url;
+      const id = url.slice(FILE_URL_SCHEME.length);
+      return IS_WEB ? `/api/files/${encodeURIComponent(id)}` : convertFileSrc(`${spaceId}/${id}`, "notetaker-file");
+    },
   };
 }
 

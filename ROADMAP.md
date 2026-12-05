@@ -132,7 +132,7 @@ Move all data from one backend to another, for example from a local SQLite file 
   - Folders become pages, with their notes nested inside; a note and a folder with the same name (`A.md` beside `A/`, or `A/A.md`) merge into one page. Hidden folders (`.obsidian`, `.trash`) are left out. The vault root is the folder holding `.obsidian/`, even when the user picks the folder above it (v0.7.1)
   - `[[Note]]` and `[[Note|alias]]` wikilinks become page links, resolved by path, note name or frontmatter alias after every page exists (unresolved links stay as plain text). A link alone on a line becomes a page block. Links to pages use the `notetaker-page:` scheme and open the page when clicked
   - YAML frontmatter is dropped from the content (tags/properties kept as a line of text until pages have properties)
-  - Callouts (`> [!note]`) become quotes; `![[embeds]]` and attachments wait for Phase 9 (images and file attachments), and are listed in an import report instead
+  - Callouts (`> [!note]`) become quotes. Embedded images and files come along as image/file blocks since v0.8.0 (Phase 9); embeds of files that aren't in the vault, and files no note uses, are listed in the report
   - Imports into an empty space, or into a new top-level page, so nothing existing is overwritten; a report shows pages created and anything skipped
 - [ ] _TBD, future:_ Notion import (from Notion's Markdown & CSV export: pages and sub-pages, links between them; databases as plain tables at first)
 
@@ -326,16 +326,16 @@ Goal: images and files in pages: upload, paste or drop them in the editor, and b
 - **Safety:** files are served with their stored MIME type, `X-Content-Type-Options: nosniff`, and `Content-Disposition: attachment` for anything that isn't a safe image type. SVG and HTML are never shown inline, because they can run scripts.
 - **Clean-up:** attachments go with their page when it is deleted forever (FK cascade). Attachments that no page references any more (an image block was removed) are swept when a page is deleted forever, and by a "Clean up unused files" action later.
 
-**Steps:**
-- [ ] Migration + entity + `attachment_service` (create, get with ownership check, delete unreferenced), tests on all four backends
-- [ ] note-server: `POST /api/files`, `GET /api/files/<id>`, body limit, headers above; HTTP tests
-- [ ] Desktop: upload command + `notetaker-file` protocol for local, database and remote spaces
-- [ ] Editor: `uploadFile` + `resolveFileUrl`; image/file blocks, paste and drop work
-- [ ] `note-transfer` and `copy_to_remote` copy attachments (and check counts)
-- [ ] Obsidian import: upload the vault's attachments and turn `![[image.png]]`, `![](path)` and `![[file.pdf]]` into image/file blocks. Embeds are matched like Obsidian does: by path, else by file name anywhere in the vault (a note's image can sit in another folder). `![[Other note]]` (embedding a note) becomes a page link block. The report then lists only what is still missing
-- [ ] Docs: database.md (table, size), self-hosting.md (storage growth, backups)
+**Steps (v0.8.0):**
+- [x] Migration 8 + entity + `attachment_service` (create, get with ownership check, delete unused), tests on all four backends. Attachments belong to the workspace (not a page), so a copied image block keeps working; the size limit is 15 MB (MariaDB's default packet limit is 16 MB)
+- [x] note-server: `POST /api/files?workspaceId=…&name=…` (raw body), `GET /api/files/<id>`, headers above (shared `attachment_service::content_disposition`); HTTP tests
+- [x] Desktop: `upload_attachment` (raw IPC body, details in headers) + `notetaker-file` protocol (`files.rs`) for local, database and remote spaces (`RemoteClient::upload`/`download`)
+- [x] Editor: `uploadFile` + `resolveFileUrl`; image/file blocks, paste and drop work
+- [x] `note-transfer` and `copy_to_remote` copy attachments (`copy_to_remote` re-points `notetaker-file:` links at the uploaded copies)
+- [x] Obsidian import: upload the vault's attachments and turn `![[image.png]]`, `![](path)` and `![[file.pdf]]` into image/file blocks. Embeds are matched like Obsidian does: by path, else by file name anywhere in the vault (a note's image can sit in another folder). `![[Other note]]` (embedding a note) becomes a page link block. The report then lists only what is still missing
+- [x] Docs: database.md (table, size), self-hosting.md (storage growth, backups)
 
-Not in this phase: image editing and thumbnails. No S3 or other external storage: files stay in the space's database. Only if databases get too big in practice, research an alternative first (for example a files folder next to the database).
+Not in this phase: image editing and thumbnails. No S3 or other external storage: files stay in the space's database. Only if databases get too big in practice, research an alternative first (for example a files folder next to the database, or a self-hosted S3-compatible store such as [Garage](https://garagehq.deuxfleurs.fr/)).
 
 ## Later / stretch
 

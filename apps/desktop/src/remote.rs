@@ -12,7 +12,9 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use note_core::api::AttachmentResponse;
 use note_core::error::{AppError, AppResult};
+use note_core::services::attachment_service;
 
 const CSRF_HEADER: &str = "X-Requested-With";
 const CSRF_VALUE: &str = "note-taker";
@@ -157,12 +159,68 @@ impl RemoteClient {
     }
 }
 
+impl RemoteClient {
+    /// Upload a file into a server workspace (`POST /api/files`).
+    pub async fn upload(
+        &self,
+        workspace_id: uuid::Uuid,
+        file_name: &str,
+        mime_type: &str,
+        data: Vec<u8>,
+    ) -> AppResult<AttachmentResponse> {
+        let url = format!(
+            "{}/api/files?workspaceId={workspace_id}&name={}",
+            self.base,
+            attachment_service::percent_encode(file_name)
+        );
+        let response = self
+            .http
+            .post(url)
+            .header(CSRF_HEADER, CSRF_VALUE)
+            .header(reqwest::header::CONTENT_TYPE, mime_type)
+            .bearer_auth(&self.token)
+            .body(data)
+            .send()
+            .await
+            .map_err(|e| unreachable(&self.base, e))?;
+        if !response.status().is_success() {
+            return Err(server_error(response).await);
+        }
+        response
+            .json()
+            .await
+            .map_err(|e| AppError::Invalid(format!("Unexpected answer from {}: {e}", self.base)))
+    }
+
+    /// Download a file (`GET /api/files/<id>`): its type, `Content-Disposition` and bytes.
+    pub async fn download(&self, id: uuid::Uuid) -> AppResult<(String, String, Vec<u8>)> {
+        let response = self
+            .http
+            .get(format!("{}/api/files/{id}", self.base))
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .map_err(|e| unreachable(&self.base, e))?;
+        if !response.status().is_success() {
+            return Err(server_error(response).await);
+        }
+        let header = |name: reqwest::header::HeaderName| {
+            response.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string()
+        };
+        let mime_type = header(reqwest::header::CONTENT_TYPE);
+        let disposition = header(reqwest::header::CONTENT_DISPOSITION);
+        let data = response.bytes().await.map_err(|e| unreachable(&self.base, e))?.to_vec();
+        Ok((mime_type, disposition, data))
+    }
+}
+
 /// What `copy_to_remote` copied.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CopyReport {
     pub pages: usize,
     pub blocks: usize,
+    pub files: usize,
 }
 
 /// Point page links (`pageLink` blocks, including nested ones) at the new page ids.
@@ -187,7 +245,24 @@ fn remap_page_links(value: &mut Value, ids: &std::collections::HashMap<String, S
     }
 }
 
-/// Copy every page (with its blocks, nesting, page links and trash state) of
+/// Point file links (`notetaker-file:<id>`, in any string) at the uploaded copies.
+fn remap_file_links(value: &mut Value, ids: &std::collections::HashMap<uuid::Uuid, uuid::Uuid>) {
+    match value {
+        Value::String(text) if text.contains(attachment_service::FILE_URL_SCHEME) => {
+            for old in attachment_service::referenced_ids(text) {
+                if let Some(new) = ids.get(&old) {
+                    let scheme = attachment_service::FILE_URL_SCHEME;
+                    *text = text.replace(&format!("{scheme}{old}"), &format!("{scheme}{new}"));
+                }
+            }
+        }
+        Value::Object(map) => map.values_mut().for_each(|v| remap_file_links(v, ids)),
+        Value::Array(items) => items.iter_mut().for_each(|v| remap_file_links(v, ids)),
+        _ => {}
+    }
+}
+
+/// Copy every page (with its blocks, nesting, page links, files and trash state) of
 /// the local `user_id`'s workspace in `db` into the empty server workspace
 /// `workspace_id`, then check the copy. On failure, pages already created on
 /// the server are deleted again. The local data is only read.
@@ -199,7 +274,10 @@ pub async fn copy_to_remote<C: sea_orm::ConnectionTrait>(
 ) -> AppResult<CopyReport> {
     use std::collections::{HashMap, HashSet};
 
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
+
     use note_core::api::{BlockResponse, DocumentResponse};
+    use note_core::entities::attachments;
     use note_core::services::{block_service, document_service, workspace_service};
 
     // The target must be empty, so a move can't mix two sets of notes.
@@ -256,7 +334,22 @@ pub async fn copy_to_remote<C: sea_orm::ConnectionTrait>(
             remaining = next;
         }
 
-        // Content, with page links pointing at the new pages.
+        // Files, one at a time (each can be megabytes).
+        let file_ids: Vec<uuid::Uuid> = attachments::Entity::find()
+            .select_only()
+            .column(attachments::Column::Id)
+            .filter(attachments::Column::WorkspaceId.eq(source_ws.id))
+            .into_tuple()
+            .all(db)
+            .await?;
+        let mut new_files = HashMap::new();
+        for id in &file_ids {
+            let file = attachment_service::get_attachment(db, user_id, *id).await?;
+            let uploaded = client.upload(workspace_id, &file.file_name, &file.mime_type, file.data).await?;
+            new_files.insert(*id, uploaded.id);
+        }
+
+        // Content, with page and file links pointing at the new copies.
         let mut blocks_copied = 0;
         for page in &pages {
             let blocks = block_service::get_document_blocks(db, user_id, page.id).await?;
@@ -269,6 +362,7 @@ pub async fn copy_to_remote<C: sea_orm::ConnectionTrait>(
                 .map(|b| {
                     let mut content = b.content;
                     remap_page_links(&mut content, &new_ids);
+                    remap_file_links(&mut content, &new_files);
                     block_service::BlockInput { id: Some(b.id.to_string()), block_type: b.block_type, content }
                 })
                 .collect();
@@ -297,8 +391,8 @@ pub async fn copy_to_remote<C: sea_orm::ConnectionTrait>(
             let blocks: Vec<BlockResponse> = client.call("get_document_blocks", json!({ "documentId": page.id })).await?;
             blocks_on_server += blocks.len();
         }
-        let report = CopyReport { pages: live.len() + trash.len(), blocks: blocks_on_server };
-        let expected = CopyReport { pages: pages.len(), blocks: blocks_copied };
+        let report = CopyReport { pages: live.len() + trash.len(), blocks: blocks_on_server, files: new_files.len() };
+        let expected = CopyReport { pages: pages.len(), blocks: blocks_copied, files: file_ids.len() };
         if report != expected {
             return Err(AppError::Internal(format!(
                 "The copy on the server didn't match (expected {expected:?}, found {report:?})"

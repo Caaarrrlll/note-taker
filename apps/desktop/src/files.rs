@@ -1,0 +1,101 @@
+//! Images and files in pages (ROADMAP Phase 9).
+//!
+//! - `upload_attachment`: the editor sends a file's raw bytes (not a JSON
+//!   number array), with the details in headers.
+//! - The `notetaker-file` protocol serves a file to the window, so an image
+//!   block's `notetaker-file:<id>` can be shown: the frontend turns it into
+//!   `convertFileSrc("<space id>/<file id>", "notetaker-file")`.
+//!
+//! Both work for every kind of space; remote spaces go to the server.
+
+use percent_encoding::percent_decode_str;
+use tauri::http::{header, Response, StatusCode};
+use tauri::ipc::{InvokeBody, Request};
+use tauri::{AppHandle, Manager, Runtime, State};
+use uuid::Uuid;
+
+use note_core::api::AttachmentResponse;
+use note_core::error::{AppError, AppResult};
+use note_core::services::attachment_service;
+
+use crate::spaces::Spaces;
+
+pub const PROTOCOL: &str = "notetaker-file";
+
+/// A percent-encoded request header (`encodeURIComponent` on the frontend).
+fn header_text(request: &Request<'_>, name: &str) -> AppResult<String> {
+    let raw = request
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| AppError::Invalid(format!("Missing {name}")))?;
+    percent_decode_str(raw)
+        .decode_utf8()
+        .map(|text| text.into_owned())
+        .map_err(|_| AppError::Invalid(format!("Invalid {name}")))
+}
+
+/// Store a file in the space's workspace. Body: the file's bytes. Headers
+/// (percent-encoded): `space-id`, `workspace-id`, `file-name`, `mime-type`.
+#[tauri::command]
+pub async fn upload_attachment(spaces: State<'_, Spaces>, request: Request<'_>) -> AppResult<AttachmentResponse> {
+    let space_id = header_text(&request, "space-id")?;
+    let workspace_id = Uuid::parse_str(&header_text(&request, "workspace-id")?)
+        .map_err(|_| AppError::Invalid("Invalid workspace-id".into()))?;
+    let file_name = header_text(&request, "file-name")?;
+    let mime_type = header_text(&request, "mime-type")?;
+    let InvokeBody::Raw(data) = request.body() else {
+        return Err(AppError::Invalid("Expected the file's bytes".into()));
+    };
+    let data = data.clone();
+
+    if let Some(remote) = spaces.remote(&space_id)? {
+        return remote.client.upload(workspace_id, &file_name, &mime_type, data).await;
+    }
+    let space = spaces.open(&space_id).await?;
+    let file =
+        attachment_service::create_attachment(&space.db, space.user_id, workspace_id, &file_name, &mime_type, data)
+            .await?;
+    Ok(file.into())
+}
+
+/// Answer a `notetaker-file` request; the path is `/<space id>/<file id>`
+/// (possibly percent-encoded as a whole).
+pub async fn serve<R: Runtime>(app: &AppHandle<R>, path: &str) -> Response<Vec<u8>> {
+    match load(app, path).await {
+        Ok((mime_type, disposition, data)) => Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, mime_type)
+            .header(header::CONTENT_DISPOSITION, disposition)
+            .header(header::CACHE_CONTROL, "private, max-age=31536000, immutable")
+            .header("x-content-type-options", "nosniff")
+            .header("content-security-policy", "sandbox; default-src 'none'")
+            .body(data),
+        Err(e) => Response::builder()
+            .status(match e {
+                AppError::NotFound(_) => StatusCode::NOT_FOUND,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            })
+            .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+            .body(e.to_string().into_bytes()),
+    }
+    .expect("valid response")
+}
+
+async fn load<R: Runtime>(app: &AppHandle<R>, path: &str) -> AppResult<(String, String, Vec<u8>)> {
+    let path = percent_decode_str(path).decode_utf8_lossy();
+    let (space_id, file_id) = path
+        .trim_start_matches('/')
+        .split_once('/')
+        .ok_or(AppError::NotFound("File"))?;
+    let file_id = Uuid::parse_str(file_id).map_err(|_| AppError::NotFound("File"))?;
+
+    let spaces = app.state::<Spaces>();
+    if let Some(remote) = spaces.remote(space_id)? {
+        return remote.client.download(file_id).await;
+    }
+    let space = spaces.open(space_id).await?;
+    let file = attachment_service::get_attachment(&space.db, space.user_id, file_id).await?;
+    let disposition = attachment_service::content_disposition(&file.mime_type, &file.file_name);
+    Ok((file.mime_type, disposition, file.data))
+}
