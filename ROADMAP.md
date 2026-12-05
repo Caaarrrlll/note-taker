@@ -345,13 +345,14 @@ Goal: the web app works well on an iPad saved to the Home Screen, and the Apple 
 - [x] Home Screen app: a web app manifest (name, icons, `display: standalone`, theme colours), `apple-touch-icon` and the iOS meta tags, so it opens full screen with its own icon. Respect safe areas (`env(safe-area-inset-*)`).
 - [x] Touch-friendly layout: a sidebar toggle (`Ctrl+\`, remembered per device); on narrow screens the sidebar slides over the page and closes when a page is picked; bigger tap targets on touch screens, with the selected page's actions always visible.
 - [ ] Check page drag and drop with touch on a real iPad; add a "Move to…" menu item if it doesn't work.
-- [ ] Drawing block (`/drawing`): a canvas in the page for handwriting and sketches.
+- [x] Drawing block (`/drawing`): a canvas in the page for handwriting and sketches.
   - Pointer Events: the Pencil (`pointerType: "pen"`) draws with pressure; touches are ignored while drawing (palm rejection) and scroll the page instead.
   - Strokes smoothed with `perfect-freehand` (small, MIT); no whiteboard framework.
   - Stored as vector strokes in the block's own JSON (points, pressure, colour, width): sharp at any size, editable, small, synced like any block, no schema change.
   - Tools: pen, eraser, a few colours and widths, undo/redo; the canvas grows taller as you write.
   - Works the same in the desktop app (Windows pen, touch screen) and with a mouse.
-- [ ] Tests: stroke data round trip (unit), the block saves and reloads (E2E), checked by hand on a real iPad.
+- [x] Tests: stroke data round trip (unit), the block saves and reloads (E2E).
+- [ ] Check the Pencil by hand on a real iPad (pressure, palm rejection, no page scrolling while writing).
 
 Not in this phase: handwriting recognition (ink to searchable text), shapes and diagrams, PDF annotation.
 

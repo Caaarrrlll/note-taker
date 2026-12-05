@@ -10,6 +10,7 @@ A block-based notes app in the style of Notion, for the desktop and the browser.
 - **Nested pages:** a page tree in the sidebar. Drag a page onto another to move it inside, or onto its top or bottom edge to reorder. Links between pages keep working.
 - **Search:** `Ctrl+K` finds pages by title and text, with the matching words highlighted.
 - **Trash:** deleted pages can be restored, or removed for good.
+- **Drawing:** `/drawing` adds a canvas for handwriting and sketches, with pen pressure (Apple Pencil, Windows pens), an eraser, colours and undo.
 - **Images and files:** paste, drop or upload them into a page. They're stored with your notes.
 - **Obsidian import:** pick a vault folder. Notes and folders become pages, `[[links]]` between notes keep working, and the images and files your notes use come along.
 - **Spaces:** separate sets of notes, such as Work, Personal and School. Each has its own storage, and `Ctrl+1`–`Ctrl+9` switch between them.

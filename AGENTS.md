@@ -17,7 +17,9 @@ web/                     Frontend: React + TypeScript + BlockNote (Vite root; bu
   src/components/SpaceView.tsx  One space: workspace + pages, selection, trash (remounted per space)
   src/components/        Sidebar (page tree + space switcher), PageView (title), Editor (BlockNote + autosave + / menu)
   src/components/AuthGate.tsx   Web only: first-run setup, sign-in, registration
-  src/editorSchema.tsx   BlockNote schema: default blocks + custom blocks (pageLink)
+  src/editorSchema.tsx   BlockNote schema: default blocks + custom blocks (pageLink, drawing)
+  src/drawing.ts         Drawing block data: strokes (JSON in the block's `strokes` prop), outline paths (perfect-freehand), eraser; unit tested
+  src/components/DrawingBlock.tsx  Drawing block UI: SVG canvas, Pointer Events (pen pressure, fingers scroll), toolbar
   src/pagesContext.ts    Page list, navigation, trash/restore for components inside the editor
   src/pendingSaves.ts    Flush-on-close registry for debounced saves
   src/obsidian/          Obsidian vault import: convert.ts (pure, unit tested with Vitest), importVault.ts (creates pages via the API)
