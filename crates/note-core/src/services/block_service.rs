@@ -18,6 +18,7 @@ use uuid::Uuid;
 use crate::entities::{blocks, documents};
 use crate::error::{AppError, AppResult};
 use crate::services::document_service::get_owned_document;
+use crate::services::search_service;
 
 /// Rows per INSERT; keeps statements under SQLite's bound-parameter limit.
 const INSERT_CHUNK: usize = 500;
@@ -54,7 +55,9 @@ pub async fn save_document_blocks<C: TransactionTrait>(
     }
 
     let txn = db.begin().await?;
-    get_owned_document(&txn, user_id, document_id).await?;
+    let doc = get_owned_document(&txn, user_id, document_id).await?;
+    // For the search index, in page order.
+    let contents: Vec<serde_json::Value> = input.iter().map(|b| b.content.clone()).collect();
 
     let existing: HashMap<Uuid, blocks::Model> = blocks::Entity::find()
         .filter(blocks::Column::DocumentId.eq(document_id))
@@ -146,6 +149,7 @@ pub async fn save_document_blocks<C: TransactionTrait>(
             .filter(documents::Column::Id.eq(document_id))
             .exec(&txn)
             .await?;
+        search_service::index_document(&txn, document_id, &doc.title, &contents).await?;
     }
 
     txn.commit().await?;

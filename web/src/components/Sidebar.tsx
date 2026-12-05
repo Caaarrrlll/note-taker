@@ -36,12 +36,23 @@ interface SidebarProps {
   /** Drag and drop: put page `id` inside `parentId` (null: top level) at `position` (omitted: last). */
   onMove: (id: string, parentId: string | null, position?: number) => void;
   onOpenTrash: () => void;
+  onOpenSearch: () => void;
 }
 
 /** Where a dragged page would land: before/after/inside a page, or at the end of the top level. */
 type DropTarget = { id: string; where: "before" | "after" | "inside" } | "top" | null;
 
-export function Sidebar({ spaceMenu, docs, selectedId, onSelect, onCreate, onArchive, onMove, onOpenTrash }: SidebarProps) {
+export function Sidebar({
+  spaceMenu,
+  docs,
+  selectedId,
+  onSelect,
+  onCreate,
+  onArchive,
+  onMove,
+  onOpenTrash,
+  onOpenSearch,
+}: SidebarProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget>(null);
@@ -204,6 +215,9 @@ export function Sidebar({ spaceMenu, docs, selectedId, onSelect, onCreate, onArc
   return (
     <nav className="sidebar">
       <SpaceSwitcher menu={spaceMenu} />
+      <button className="new-page-button search-button" onClick={onOpenSearch}>
+        <SearchIcon /> Search <kbd>Ctrl+K</kbd>
+      </button>
       <ul className="tree">{roots.map((d) => renderItem(d, 0))}</ul>
       {draggedIsNested ? (
         <div
@@ -350,6 +364,15 @@ function PlusIcon() {
   return (
     <svg {...iconProps} aria-hidden="true">
       <path d="M8 3v10M3 8h10" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function SearchIcon() {
+  return (
+    <svg {...iconProps} aria-hidden="true">
+      <circle cx="7" cy="7" r="4.2" />
+      <path d="M10.2 10.2L13.5 13.5" strokeLinecap="round" />
     </svg>
   );
 }

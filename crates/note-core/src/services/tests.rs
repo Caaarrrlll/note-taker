@@ -839,3 +839,105 @@ fn referenced_ids_finds_file_urls() {
     let text = format!(r#"{{"url":"{FILE_URL_SCHEME}{id}","x":"{FILE_URL_SCHEME}nope","y":"{FILE_URL_SCHEME}"}}"#);
     assert_eq!(referenced_ids(&text), vec![id]);
 }
+
+// ---------------------------------------------------------------- search
+
+fn search_titles(hits: &[super::search_service::SearchHit]) -> Vec<String> {
+    hits.iter().map(|h| h.document.title.clone()).collect()
+}
+
+#[tokio::test]
+async fn search_finds_pages_by_title_and_text() {
+    use super::search_service::search_documents;
+
+    let db = test_db().await;
+    let (user, ws) = seed_workspace(&db).await;
+    let garden = create_document(&db, user, ws.id, "Garden plans", None).await.unwrap();
+    let notes = create_document(&db, user, ws.id, "Notes", Some(garden.id)).await.unwrap();
+    let old = create_document(&db, user, ws.id, "Old gardening", None).await.unwrap();
+    let odd = create_document(&db, user, ws.id, "Odd", None).await.unwrap();
+    save_document_blocks(&db, user, notes.id, vec![
+        block(None, "heading", "Über die Beete"),
+        block(None, "paragraph", "Plant the TOMATOES next to basil in the garden."),
+    ])
+    .await
+    .unwrap();
+    save_document_blocks(&db, user, odd.id, vec![block(None, "paragraph", "100% sure, snake_case here")]).await.unwrap();
+    archive_document(&db, user, old.id).await.unwrap();
+
+    // Title matches first, then text; case-insensitive, partial words, trash left out.
+    let hits = search_documents(&db, user, ws.id, "GARD").await.unwrap();
+    assert_eq!(search_titles(&hits), ["Garden plans", "Notes"]);
+    assert!(hits[1].snippet.contains("in the garden."), "{}", hits[1].snippet);
+
+    // Every word must match, anywhere in the page; non-ASCII lowercases too.
+    assert_eq!(search_titles(&search_documents(&db, user, ws.id, "tomato basil").await.unwrap()), ["Notes"]);
+    assert!(search_documents(&db, user, ws.id, "tomato cucumber").await.unwrap().is_empty());
+    assert_eq!(search_titles(&search_documents(&db, user, ws.id, "über").await.unwrap()), ["Notes"]);
+
+    // % and _ are literal characters, not wildcards.
+    assert_eq!(search_titles(&search_documents(&db, user, ws.id, "100%").await.unwrap()), ["Odd"]);
+    assert_eq!(search_titles(&search_documents(&db, user, ws.id, "e_c").await.unwrap()), ["Odd"]);
+    assert!(search_documents(&db, user, ws.id, "1_0").await.unwrap().is_empty());
+    assert!(search_documents(&db, user, ws.id, "   ").await.unwrap().is_empty());
+
+    // Renaming updates the index.
+    update_document_title(&db, user, odd.id, "Strange Things").await.unwrap();
+    assert_eq!(search_titles(&search_documents(&db, user, ws.id, "strange").await.unwrap()), ["Strange Things"]);
+
+    // Other users can't search this workspace.
+    let (intruder, _) = seed_workspace(&db).await;
+    assert!(matches!(search_documents(&db, intruder, ws.id, "garden").await, Err(AppError::NotFound(_))));
+}
+
+#[tokio::test]
+async fn search_indexes_pages_that_have_no_index_row_yet() {
+    use super::search_service::search_documents;
+    use crate::entities::search_index;
+    use sea_orm::{ColumnTrait, QueryFilter};
+
+    let db = test_db().await;
+    let (user, ws) = seed_workspace(&db).await;
+    let page = create_document(&db, user, ws.id, "Recipes", None).await.unwrap();
+    save_document_blocks(&db, user, page.id, vec![block(None, "paragraph", "Lemon cake")]).await.unwrap();
+    let empty = create_document(&db, user, ws.id, "Empty page", None).await.unwrap();
+    // As in a database from before search existed.
+    search_index::Entity::delete_many()
+        .filter(search_index::Column::DocumentId.is_in([page.id, empty.id]))
+        .exec(&db)
+        .await
+        .unwrap();
+
+    assert_eq!(search_titles(&search_documents(&db, user, ws.id, "lemon").await.unwrap()), ["Recipes"]);
+    assert_eq!(search_titles(&search_documents(&db, user, ws.id, "empty").await.unwrap()), ["Empty page"]);
+}
+
+#[test]
+fn block_text_and_snippets() {
+    use super::search_service::{block_text, snippet};
+
+    let content = json!({
+        "type": "bulletListItem",
+        "props": { "textColor": "red" },
+        "content": [{ "type": "text", "text": "Buy ", "styles": {} }, { "type": "text", "text": "seeds", "styles": { "bold": true } }],
+        "children": [
+            { "type": "image", "props": { "url": "notetaker-file:x", "name": "bed.png", "caption": "Raised bed" }, "children": [] },
+            { "type": "table", "content": { "type": "tableContent", "rows": [{ "cells": [
+                { "type": "tableCell", "content": [{ "type": "text", "text": "A1" }] },
+                { "type": "tableCell", "content": [{ "type": "text", "text": "B1" }] }
+            ] }] }, "children": [] }
+        ]
+    });
+    let mut text = String::new();
+    block_text(&content, &mut text);
+    for part in ["Buy seeds", "Raised bed", "bed.png", "A1", "B1"] {
+        assert!(text.contains(part), "{part:?} in {text:?}");
+    }
+    assert!(!text.contains("notetaker-file") && !text.contains("red"));
+
+    let long = format!("{} needle {}", "a ".repeat(100), "b ".repeat(100));
+    let s = snippet(&long, &["needle"]);
+    assert!(s.starts_with('…') && s.ends_with('…') && s.contains("needle"), "{s}");
+    assert_eq!(snippet("Short\ntext", &["missing"]), "Short text");
+    assert_eq!(snippet("İstanbul ÜBER alles", &["über"]), "İstanbul ÜBER alles");
+}

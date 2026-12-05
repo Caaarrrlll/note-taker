@@ -46,6 +46,7 @@ erDiagram
     documents ||--o{ documents : "parent of (nested pages)"
     documents ||--o{ blocks : "made of"
     workspaces ||--o{ attachments : "files used in its pages"
+    documents ||--o| search_index : "searchable text"
 
     users {
         uuid id PK
@@ -97,6 +98,12 @@ erDiagram
         timestamp updated_at
     }
 
+    search_index {
+        uuid document_id PK "documents.id, cascade delete"
+        varchar(255) title "lowercased"
+        text body "the page's plain text, lowercased"
+    }
+
     device_tokens {
         uuid id PK
         varchar(64) token_hash UK "SHA-256 of the device token"
@@ -137,6 +144,9 @@ SeaORM also keeps a `seaql_migrations` table with the migrations already applied
   - Images and files used in pages, stored in the database with the notes, so every kind of space keeps its files and backups need nothing extra. Each file is at most 15 MB (MariaDB refuses larger packets by default).
   - They belong to a workspace, not a page: an image block copied to another page keeps working. Blocks refer to a file as `notetaker-file:<id>` (in an image or file block's `url`).
   - Files no page uses any more are deleted when a page is deleted forever. Pages in the trash still count as using their files, and files younger than an hour are kept (the block that uses a new upload is saved a moment later).
+- **search_index**
+  - One row per page with its title and plain text, lowercased, so search is a simple case-insensitive `LIKE` that works the same on every database. It is kept apart from `documents` so listing pages never loads their text.
+  - Written when a page is saved or renamed. A search first indexes pages that have no row yet, so older databases and copies need no extra step. `note-transfer` doesn't copy it; the copy builds its own.
 - **device_tokens**
   - Only used by `note-server`: desktop apps in remote mode sign in once and send `Authorization: Bearer <token>`.
   - Only the hash is stored. Each device can be removed on its own (web app → Devices).
@@ -195,3 +205,4 @@ The same migration creates matching types on each backend:
 | `json` | `jsonb` | `json` | text |
 | `varchar(n)` | `varchar(n)` | `varchar(n)` | text |
 | `blob` (file data) | `bytea` | `LONGBLOB` | blob |
+| `text` (search text) | `text` | `LONGTEXT` | text |

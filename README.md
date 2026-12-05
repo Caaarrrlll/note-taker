@@ -8,6 +8,7 @@ A block-based notes app in the style of Notion, for the desktop and the browser.
 
 - **Block editor:** headings, lists, checklists, tables, code, quotes and more. Type `/` for the menu, and `/page` to add a page inside the current one.
 - **Nested pages:** a page tree in the sidebar. Drag a page onto another to move it inside, or onto its top or bottom edge to reorder. Links between pages keep working.
+- **Search:** `Ctrl+K` finds pages by title and text, with the matching words highlighted.
 - **Trash:** deleted pages can be restored, or removed for good.
 - **Images and files:** paste, drop or upload them into a page. They're stored with your notes.
 - **Obsidian import:** pick a vault folder. Notes and folders become pages, `[[links]]` between notes keep working, and the images and files your notes use come along.
