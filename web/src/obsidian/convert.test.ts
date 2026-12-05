@@ -4,6 +4,7 @@ import {
   aliasesOf,
   buildTree,
   convertNote,
+  findVaultRoot,
   makeResolver,
   PAGE_BLOCK_MARKER,
   PAGE_LINK_SCHEME,
@@ -43,6 +44,15 @@ describe("buildTree", () => {
     const { roots, skipped } = buildTree([".obsidian/app.json", ".trash/Old.md", "attachments/a.pdf", "Note.md"]);
     expect(show(roots)).toBe("Note(Note.md)");
     expect(skipped).toEqual(["attachments/a.pdf"]);
+  });
+});
+
+describe("findVaultRoot", () => {
+  it("finds the shallowest folder holding .obsidian", () => {
+    expect(findVaultRoot(["Notes/Library/.obsidian/app.json", "Notes/Library/A.md", "Notes/x.txt"])).toBe("Notes/Library");
+    expect(findVaultRoot(["Vault/.obsidian/app.json", "Vault/Old/.obsidian/app.json"])).toBe("Vault");
+    expect(findVaultRoot([".obsidian/app.json", "A.md"])).toBe("");
+    expect(findVaultRoot(["Vault/A.md", "Vault/.obsidian"])).toBeNull();
   });
 });
 
