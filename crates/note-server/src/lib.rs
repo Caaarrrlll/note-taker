@@ -39,7 +39,8 @@ use note_core::api::{
 use note_core::error::{AppError, AppResult};
 use note_core::services::block_service::{self, BlockInput};
 use note_core::services::{
-    attachment_service, auth_service, document_service, search_service, session_service, workspace_service,
+    attachment_service, auth_service, document_service, search_service, session_service, sync_service,
+    workspace_service,
 };
 
 pub const SESSION_COOKIE: &str = "note_session";
@@ -122,7 +123,8 @@ impl IntoResponse for ApiError {
             AppError::NotFound(_) => StatusCode::NOT_FOUND,
             AppError::Unauthenticated | AppError::InvalidCredentials => StatusCode::UNAUTHORIZED,
             AppError::Invalid(_) => StatusCode::BAD_REQUEST,
-            AppError::Db(_) | AppError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            AppError::Conflict(_) => StatusCode::CONFLICT,
+            AppError::Db(_) | AppError::Internal(_) | AppError::Unreachable(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         if status == StatusCode::INTERNAL_SERVER_ERROR {
             // Log the detail; don't send database internals to the client.
@@ -426,6 +428,8 @@ async fn rpc(
 struct UploadQuery {
     workspace_id: Uuid,
     name: String,
+    /// Chosen by the desktop app for files added offline.
+    id: Option<Uuid>,
 }
 
 /// `POST /api/files?workspaceId=…&name=…`: the file is the raw body, its type
@@ -438,9 +442,16 @@ async fn upload_file(
 ) -> ApiResult<Json<AttachmentResponse>> {
     let user_id = current_user(&state, &headers).await?;
     let mime = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
-    let file =
-        attachment_service::create_attachment(&state.db, user_id, query.workspace_id, &query.name, mime, body.to_vec())
-            .await?;
+    let file = attachment_service::create_attachment_with_id(
+        &state.db,
+        user_id,
+        query.workspace_id,
+        query.id,
+        &query.name,
+        mime,
+        body.to_vec(),
+    )
+    .await?;
     Ok(Json(file.into()))
 }
 
@@ -507,6 +518,9 @@ struct CreateDocumentArgs {
     workspace_id: Uuid,
     title: String,
     parent_id: Option<Uuid>,
+    /// Chosen by the desktop app for pages created offline.
+    #[serde(default)]
+    id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -543,6 +557,16 @@ struct RenameArgs {
 struct SaveBlocksArgs {
     document_id: Uuid,
     blocks: Vec<BlockInput>,
+    /// Offline sync: refuse the save if the page changed since then.
+    #[serde(default)]
+    expected_updated_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncArgs {
+    workspace_id: Uuid,
+    since: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 async fn dispatch(db: &DatabaseConnection, user: Uuid, command: &str, a: Value) -> AppResult<Value> {
@@ -576,8 +600,9 @@ async fn dispatch(db: &DatabaseConnection, user: Uuid, command: &str, a: Value) 
             to_json(DocumentResponse::from(docs::get_owned_document(db, user, id).await?))
         }
         "create_document" => {
-            let CreateDocumentArgs { workspace_id, title, parent_id } = args(a)?;
-            to_json(DocumentResponse::from(docs::create_document(db, user, workspace_id, &title, parent_id).await?))
+            let CreateDocumentArgs { workspace_id, title, parent_id, id } = args(a)?;
+            let doc = docs::create_document_with_id(db, user, workspace_id, id, &title, parent_id).await?;
+            to_json(DocumentResponse::from(doc))
         }
         "update_document_title" => {
             let TitleArgs { id, title } = args(a)?;
@@ -614,9 +639,14 @@ async fn dispatch(db: &DatabaseConnection, user: Uuid, command: &str, a: Value) 
             to_json(map_all::<_, BlockResponse>(block_service::get_document_blocks(db, user, document_id).await?))
         }
         "save_document_blocks" => {
-            let SaveBlocksArgs { document_id, blocks } = args(a)?;
-            block_service::save_document_blocks(db, user, document_id, blocks).await?;
-            Ok(Value::Null)
+            let SaveBlocksArgs { document_id, blocks, expected_updated_at } = args(a)?;
+            let updated_at =
+                block_service::save_document_blocks_checked(db, user, document_id, blocks, expected_updated_at).await?;
+            Ok(json!({ "updatedAt": updated_at }))
+        }
+        "sync_changes" => {
+            let SyncArgs { workspace_id, since } = args(a)?;
+            to_json(sync_service::changes_since(db, user, workspace_id, since).await?)
         }
 
         "list_devices" => {

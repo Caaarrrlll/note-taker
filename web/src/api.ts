@@ -101,7 +101,9 @@ export interface ApiError {
     | "invalid"
     | "internal"
     | "forbidden"
-    | "rateLimited";
+    | "rateLimited"
+    | "conflict"
+    | "unreachable";
   message: string;
 }
 
@@ -278,6 +280,26 @@ export function spaceApi(spaceId: string) {
 }
 
 export type SpaceApi = ReturnType<typeof spaceApi>;
+
+/** Desktop remote spaces: the device's copy and its sync with the server (see apps/desktop/src/sync.rs). */
+export interface SyncStatus {
+  spaceId: string;
+  state: "syncing" | "synced" | "offline" | "signedOut" | "error";
+  lastSynced: string | null;
+  /** Changes not sent to the server yet. */
+  pending: number;
+  message: string | null;
+  /** Pages the last sync changed here. */
+  changedDocuments: string[];
+}
+
+export const syncApi = {
+  status: (spaceId: string) => tauriInvoke<SyncStatus | null>("get_sync_status", { spaceId }),
+  syncNow: (spaceId: string) => tauriInvoke<void>("sync_now", { spaceId }),
+  /** Calls `onStatus` after every sync of any remote space; returns a function that stops it. */
+  listen: async (onStatus: (status: SyncStatus) => void) =>
+    (await import("@tauri-apps/api/event")).listen<SyncStatus>("sync-status", (e) => onStatus(e.payload)),
+};
 
 /**
  * Save a file the app made (an export): the browser downloads it; the desktop

@@ -8,11 +8,12 @@
 
 type Flusher = () => void;
 
-const flushers = new Set<Flusher>();
+const flushers = new Map<Flusher, () => boolean>();
 const inFlight = new Set<Promise<unknown>>();
 
-export function registerFlusher(flush: Flusher): () => void {
-  flushers.add(flush);
+/** `isPending`: whether there are edits waiting for their debounced save. */
+export function registerFlusher(flush: Flusher, isPending: () => boolean = () => false): () => void {
+  flushers.set(flush, isPending);
   return () => {
     flushers.delete(flush);
   };
@@ -32,8 +33,13 @@ export function hasSavesInFlight(): boolean {
   return inFlight.size > 0;
 }
 
+/** Edits not saved yet (waiting for their debounced save, or on their way). */
+export function hasUnsavedEdits(): boolean {
+  return inFlight.size > 0 || [...flushers.values()].some((isPending) => isPending());
+}
+
 export async function flushPendingSaves(timeoutMs = 3000): Promise<void> {
-  for (const flush of flushers) flush();
+  for (const flush of flushers.keys()) flush();
   const all = Promise.allSettled([...inFlight]);
   await Promise.race([all, new Promise((resolve) => setTimeout(resolve, timeoutMs))]);
 }

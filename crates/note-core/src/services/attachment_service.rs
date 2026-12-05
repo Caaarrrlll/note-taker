@@ -32,7 +32,29 @@ pub async fn create_attachment<C: ConnectionTrait>(
     mime_type: &str,
     data: Vec<u8>,
 ) -> AppResult<attachments::Model> {
+    create_attachment_with_id(db, user_id, workspace_id, None, file_name, mime_type, data).await
+}
+
+/// Like `create_attachment`, with the ID chosen by the client (offline sync, and
+/// the device's copy of a server file). Storing the same file again returns it.
+pub async fn create_attachment_with_id<C: ConnectionTrait>(
+    db: &C,
+    user_id: Uuid,
+    workspace_id: Uuid,
+    id: Option<Uuid>,
+    file_name: &str,
+    mime_type: &str,
+    data: Vec<u8>,
+) -> AppResult<attachments::Model> {
     get_owned_workspace(db, user_id, workspace_id).await?;
+    if let Some(id) = id {
+        if let Some(existing) = attachments::Entity::find_by_id(id).one(db).await? {
+            if existing.workspace_id == workspace_id {
+                return Ok(existing);
+            }
+            return Err(AppError::Invalid("That file ID is already used".into()));
+        }
+    }
     if data.len() > MAX_ATTACHMENT_BYTES {
         return Err(AppError::Invalid(format!(
             "Files can be at most {} MB",
@@ -40,7 +62,7 @@ pub async fn create_attachment<C: ConnectionTrait>(
         )));
     }
     let attachment = attachments::ActiveModel {
-        id: Set(Uuid::new_v4()),
+        id: Set(id.unwrap_or_else(Uuid::new_v4)),
         workspace_id: Set(workspace_id),
         file_name: Set(clean_file_name(file_name)),
         mime_type: Set(clean_mime_type(mime_type)),
@@ -156,6 +178,25 @@ pub fn shows_inline(mime_type: &str) -> bool {
 pub fn content_disposition(mime_type: &str, file_name: &str) -> String {
     let kind = if shows_inline(mime_type) { "inline" } else { "attachment" };
     format!("{kind}; filename*=UTF-8''{}", percent_encode(file_name))
+}
+
+/// The file name in a `Content-Disposition` made by `content_disposition`.
+pub fn file_name_from_disposition(disposition: &str) -> Option<String> {
+    let encoded = disposition.split("filename*=UTF-8''").nth(1)?;
+    let bytes = encoded.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok().filter(|name| !name.is_empty())
 }
 
 /// Percent-encode everything except RFC 3986 unreserved characters (for

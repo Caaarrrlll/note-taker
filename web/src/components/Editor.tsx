@@ -135,7 +135,10 @@ function LoadedEditor({ documentId, initialContent, onError, onStatus }: LoadedE
     }
   };
   useEffect(() => {
-    const unregister = registerFlusher(() => flushRef.current());
+    const unregister = registerFlusher(
+      () => flushRef.current(),
+      () => timer.current !== undefined,
+    );
     return () => {
       unregister();
       flushRef.current();

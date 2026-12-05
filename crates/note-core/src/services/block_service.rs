@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
@@ -19,6 +19,7 @@ use crate::entities::{blocks, documents};
 use crate::error::{AppError, AppResult};
 use crate::services::document_service::get_owned_document;
 use crate::services::search_service;
+use crate::services::sync_service::same_time;
 
 /// Rows per INSERT; keeps statements under SQLite's bound-parameter limit.
 const INSERT_CHUNK: usize = 500;
@@ -48,6 +49,20 @@ pub async fn save_document_blocks<C: TransactionTrait>(
     document_id: Uuid,
     input: Vec<BlockInput>,
 ) -> AppResult<()> {
+    save_document_blocks_checked(db, user_id, document_id, input, None).await?;
+    Ok(())
+}
+
+/// `save_document_blocks` for offline sync: with `expected_updated_at`, the
+/// save is refused (`Conflict`) if the page changed since the client last saw
+/// it. Returns the page's `updated_at` afterwards.
+pub async fn save_document_blocks_checked<C: TransactionTrait>(
+    db: &C,
+    user_id: Uuid,
+    document_id: Uuid,
+    input: Vec<BlockInput>,
+    expected_updated_at: Option<DateTime<Utc>>,
+) -> AppResult<DateTime<Utc>> {
     for b in &input {
         if b.block_type.trim().is_empty() || b.block_type.chars().count() > 64 {
             return Err(AppError::Invalid("Block type must be 1–64 characters".into()));
@@ -56,6 +71,9 @@ pub async fn save_document_blocks<C: TransactionTrait>(
 
     let txn = db.begin().await?;
     let doc = get_owned_document(&txn, user_id, document_id).await?;
+    if expected_updated_at.is_some_and(|expected| !same_time(expected, doc.updated_at)) {
+        return Err(AppError::Conflict("The page changed since it was last synced".into()));
+    }
     // For the search index, in page order.
     let contents: Vec<serde_json::Value> = input.iter().map(|b| b.content.clone()).collect();
 
@@ -153,5 +171,5 @@ pub async fn save_document_blocks<C: TransactionTrait>(
     }
 
     txn.commit().await?;
-    Ok(())
+    Ok(if changed { now } else { doc.updated_at })
 }

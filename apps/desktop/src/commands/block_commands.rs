@@ -1,3 +1,4 @@
+use sea_orm::TransactionTrait;
 use serde_json::json;
 use tauri::State;
 use uuid::Uuid;
@@ -13,9 +14,6 @@ pub async fn get_document_blocks(
     space_id: String,
     document_id: Uuid,
 ) -> AppResult<Vec<BlockResponse>> {
-    if let Some(remote) = spaces.remote(&space_id)? {
-        return remote.client.call("get_document_blocks", json!({ "documentId": document_id })).await;
-    }
     let space = spaces.open(&space_id).await?;
     let list = block_service::get_document_blocks(&space.db, space.user_id, document_id).await?;
     Ok(list.into_iter().map(Into::into).collect())
@@ -29,12 +27,13 @@ pub async fn save_document_blocks(
     document_id: Uuid,
     blocks: Vec<BlockInput>,
 ) -> AppResult<()> {
-    if let Some(remote) = spaces.remote(&space_id)? {
-        return remote
-            .client
-            .call("save_document_blocks", json!({ "documentId": document_id, "blocks": blocks }))
-            .await;
-    }
     let space = spaces.open(&space_id).await?;
-    block_service::save_document_blocks(&space.db, space.user_id, document_id, blocks).await
+    let _lock = space.write_lock().await;
+    let txn = space.db.begin().await?;
+    let args = json!({ "documentId": document_id, "blocks": blocks });
+    block_service::save_document_blocks(&txn, space.user_id, document_id, blocks).await?;
+    space.queue(&txn, Some(document_id), "save_document_blocks", args).await?;
+    txn.commit().await?;
+    space.changed();
+    Ok(())
 }

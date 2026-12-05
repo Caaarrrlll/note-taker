@@ -55,7 +55,28 @@ pub async fn create_document<C: ConnectionTrait>(
     title: &str,
     parent_id: Option<Uuid>,
 ) -> AppResult<documents::Model> {
+    create_document_with_id(db, user_id, workspace_id, None, title, parent_id).await
+}
+
+/// Like `create_document`, with the ID chosen by the client (offline sync
+/// creates pages on the device first). Creating the same page again returns it.
+pub async fn create_document_with_id<C: ConnectionTrait>(
+    db: &C,
+    user_id: Uuid,
+    workspace_id: Uuid,
+    id: Option<Uuid>,
+    title: &str,
+    parent_id: Option<Uuid>,
+) -> AppResult<documents::Model> {
     get_owned_workspace(db, user_id, workspace_id).await?;
+    if let Some(id) = id {
+        if let Some(existing) = documents::Entity::find_by_id(id).one(db).await? {
+            if existing.workspace_id == workspace_id {
+                return Ok(existing);
+            }
+            return Err(AppError::Invalid("That page ID is already used".into()));
+        }
+    }
     if let Some(parent_id) = parent_id {
         let parent = get_owned_document(db, user_id, parent_id).await?;
         if parent.workspace_id != workspace_id {
@@ -66,7 +87,7 @@ pub async fn create_document<C: ConnectionTrait>(
     // New pages go last among their siblings.
     let last = siblings(db, workspace_id, parent_id).await?.iter().map(|d| d.sort_order).max();
     let doc = documents::ActiveModel {
-        id: Set(Uuid::new_v4()),
+        id: Set(id.unwrap_or_else(Uuid::new_v4)),
         title: Set(normalize_title(title)?),
         workspace_id: Set(workspace_id),
         parent_id: Set(parent_id),

@@ -18,6 +18,12 @@ pub enum AppError {
     InvalidCredentials,
     #[error("{0}")]
     Invalid(String),
+    /// The server can't be reached (desktop remote spaces; never sent by the server).
+    #[error("{0}")]
+    Unreachable(String),
+    /// The data changed on the server since the client last saw it.
+    #[error("{0}")]
+    Conflict(String),
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -30,6 +36,8 @@ impl AppError {
             AppError::Unauthenticated => "unauthenticated",
             AppError::InvalidCredentials => "invalidCredentials",
             AppError::Invalid(_) => "invalid",
+            AppError::Conflict(_) => "conflict",
+            AppError::Unreachable(_) => "unreachable",
             AppError::Internal(_) => "internal",
         }
     }
