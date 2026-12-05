@@ -80,15 +80,20 @@ fn lower_title(title: &str) -> String {
     title.to_lowercase().chars().take(255).collect()
 }
 
-/// Write a page's index row (after its content changed).
+/// Write (insert or replace) a page's index row.
 pub async fn index_document<C: ConnectionTrait>(
     db: &C,
     document_id: Uuid,
     title: &str,
     contents: &[Value],
 ) -> AppResult<()> {
-    search_index::Entity::delete_by_id(document_id).exec(db).await?;
+    // An upsert, so two writers (a save and a search) never collide on the key.
     search_index::Entity::insert(index_row(document_id, title, contents))
+        .on_conflict(
+            OnConflict::column(search_index::Column::DocumentId)
+                .update_columns([search_index::Column::Title, search_index::Column::Body])
+                .to_owned(),
+        )
         .exec_without_returning(db)
         .await?;
     Ok(())
@@ -121,11 +126,7 @@ async fn index_missing<C: ConnectionTrait>(db: &C, workspace_id: Uuid) -> AppRes
             .into_tuple()
             .all(db)
             .await?;
-        // Another search may index the same page at the same moment.
-        search_index::Entity::insert(index_row(doc.id, &doc.title, &contents))
-            .on_conflict(OnConflict::column(search_index::Column::DocumentId).do_nothing().to_owned())
-            .exec_without_returning(db)
-            .await?;
+        index_document(db, doc.id, &doc.title, &contents).await?;
     }
     Ok(())
 }
