@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { errorMessage, spaceApi, type Doc, type Space, type Workspace } from "../api";
-import { storage } from "../hooks";
+import { NARROW_QUERY, storage, useMediaQuery } from "../hooks";
 import { PagesContext, type PagesContextValue } from "../pagesContext";
 import { ImportDialog } from "./ImportDialog";
 import { SearchDialog } from "./SearchDialog";
-import { Sidebar, type SpaceMenu } from "./Sidebar";
+import { Sidebar, SidebarIcon, type SpaceMenu } from "./Sidebar";
 import { PageView } from "./PageView";
 import { Trash } from "./Trash";
 
 const lastPageKey = (spaceId: string) => `lastPageId:${spaceId}`;
+const SIDEBAR_HIDDEN_KEY = "sidebarHidden";
 
 /** Sidebar order: manual position, then oldest first. */
 const byOrder = (a: Doc, b: Doc) => a.sortOrder - b.sortOrder || Date.parse(a.createdAt) - Date.parse(b.createdAt);
@@ -31,6 +32,37 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
   const [trashOpen, setTrashOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+
+  // Wide screens: the sidebar sits beside the page and can be hidden (saved
+  // per device). Narrow screens: it slides over the page when opened and
+  // closes again once a page is picked.
+  const narrow = useMediaQuery(NARROW_QUERY);
+  const [wideHidden, setWideHidden] = useState(() => storage.get(SIDEBAR_HIDDEN_KEY) === "1");
+  const [narrowOpen, setNarrowOpen] = useState(false);
+  const sidebarShown = narrow ? narrowOpen : !wideHidden;
+  const toggleSidebar = useCallback(() => {
+    if (narrow) {
+      setNarrowOpen((open) => !open);
+    } else {
+      setWideHidden((hidden) => {
+        storage.set(SIDEBAR_HIDDEN_KEY, hidden ? "0" : "1");
+        return !hidden;
+      });
+    }
+  }, [narrow]);
+  useEffect(() => setNarrowOpen(false), [selectedId]);
+
+  // Ctrl+\ (Cmd+\) shows or hides the sidebar.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === "\\") {
+        e.preventDefault();
+        toggleSidebar();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [toggleSidebar]);
 
   // Ctrl+K (Cmd+K on Apple keyboards) opens search, also from inside the editor.
   useEffect(() => {
@@ -171,7 +203,7 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
 
   return (
     <PagesContext.Provider value={pagesContext}>
-      <div className="app">
+      <div className={`app${sidebarShown ? "" : " sidebar-hidden"}${narrow ? " narrow" : ""}`}>
         <Sidebar
           spaceMenu={workspace ? { ...spaceMenu, onImport: () => setImportOpen(true) } : spaceMenu}
           docs={docs}
@@ -183,7 +215,19 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
           onOpenTrash={() => setTrashOpen(true)}
           onOpenSearch={() => setSearchOpen(true)}
         />
+        {narrow && sidebarShown && <div className="sidebar-backdrop" onClick={() => setNarrowOpen(false)} />}
         <main className="main">
+          <div className="main-toolbar">
+            <button
+              className="icon-button sidebar-toggle"
+              onClick={toggleSidebar}
+              aria-label={sidebarShown ? "Hide sidebar" : "Show sidebar"}
+              aria-expanded={sidebarShown}
+              title={`${sidebarShown ? "Hide" : "Show"} sidebar (Ctrl+\)`}
+            >
+              <SidebarIcon />
+            </button>
+          </div>
           {error && (
             <div className="error-banner" role="alert">
               <span>{error}</span>

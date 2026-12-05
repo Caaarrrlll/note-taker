@@ -377,6 +377,15 @@ function SearchIcon() {
   );
 }
 
+export function SidebarIcon() {
+  return (
+    <svg {...iconProps} aria-hidden="true">
+      <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
+      <path d="M6.5 3v10" />
+    </svg>
+  );
+}
+
 export function TrashIcon() {
   return (
     <svg {...iconProps} aria-hidden="true">
