@@ -1,4 +1,5 @@
 mod commands;
+mod files;
 mod remote;
 mod spaces;
 
@@ -55,6 +56,14 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // Images and files in pages: notetaker-file://<space id>/<file id> (see files.rs).
+        .register_asynchronous_uri_scheme_protocol(files::PROTOCOL, |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let path = request.uri().path().to_string();
+            tauri::async_runtime::spawn(async move {
+                responder.respond(files::serve(&app, &path).await);
+            });
+        })
         .invoke_handler(tauri::generate_handler![
             commands::list_spaces,
             commands::create_space,
@@ -71,6 +80,7 @@ pub fn run() {
             commands::update_remote_space,
             commands::move_space_to_remote,
             is_portable,
+            files::upload_attachment,
             commands::get_current_user,
             commands::list_workspaces,
             commands::create_workspace,

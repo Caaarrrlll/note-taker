@@ -7,6 +7,9 @@ export const PAGE_LINK_SCHEME = "notetaker-page:";
 /** A paragraph that consists of only this marker plus a page ID becomes a "page" block. */
 export const PAGE_BLOCK_MARKER = "NOTETAKER-PAGE-BLOCK:";
 
+/** A paragraph of only this marker plus an index into `ConvertedNote.files` becomes an image/file block. */
+export const FILE_BLOCK_MARKER = "NOTETAKER-FILE-BLOCK:";
+
 const MAX_TITLE = 255;
 
 /** One page to create: a note, a folder, or a folder with its folder note. */
@@ -152,13 +155,61 @@ export function makeResolver(notes: { path: string; id: string; aliases: string[
   };
 }
 
+/** Find the vault file (not a note) an embed points at, seen from the note at `notePath`; its vault path. */
+export type ResolveFile = (target: string, notePath: string) => string | null;
+
+/**
+ * Lookup for embedded files, like Obsidian: the vault path, then the path
+ * relative to the note, then the file name anywhere in the vault (shortest
+ * path first). Case-insensitive.
+ */
+export function makeFileResolver(paths: string[]): ResolveFile {
+  const byPath = new Map<string, string>();
+  const byName = new Map<string, string>();
+  const sorted = [...paths].sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b));
+  for (const path of sorted) {
+    byPath.set(path.toLowerCase(), path);
+    if (!byName.has(baseName(path).toLowerCase())) byName.set(baseName(path).toLowerCase(), path);
+  }
+  return (target, notePath) => {
+    const key = target.trim().replace(/^\/+/, "").toLowerCase();
+    if (!key) return null;
+    const relative = normalizePath(`${dirName(notePath.toLowerCase())}/${key}`);
+    return byPath.get(key) ?? byPath.get(relative) ?? byName.get(baseName(key)) ?? null;
+  };
+}
+
+/** Resolve `.` and `..` segments. */
+function normalizePath(path: string): string {
+  const out: string[] = [];
+  for (const part of path.split("/")) {
+    if (part === "..") out.pop();
+    else if (part && part !== ".") out.push(part);
+  }
+  return out.join("/");
+}
+
+/** The file path in a Markdown image: `<a b.png>`, `a%20b.png "title"`. */
+function markdownSrc(src: string): string {
+  const trimmed = src.trim();
+  let path = trimmed.startsWith("<") ? trimmed.slice(1).split(">")[0] : trimmed.split(/\s+/)[0];
+  path = path.split(/[?#]/)[0];
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
 export interface ConvertedNote {
   /** Plain Markdown for BlockNote's parser. */
   markdown: string;
   /** Wikilink targets that match no note in the vault (kept as plain text). */
   unresolved: string[];
-  /** Embeds and local images that weren't imported. */
+  /** Embeds and local images whose file isn't in the vault (kept as a short note). */
   skippedEmbeds: string[];
+  /** Vault paths of embedded files; `FILE_BLOCK_MARKER<index>` refers to them. */
+  files: string[];
 }
 
 // [[target#heading^block|alias]]
@@ -169,18 +220,35 @@ const WIKILINK = /\[\[([^\]|#^]*)((?:#|\^)[^\]|]*)?(?:\|([^\]]*))?\]\]/g;
  * - frontmatter: dropped from the text; tags and other properties become a line at the top
  * - `[[links]]` alone on a line become "page" blocks; inline ones become links to the page
  * - callouts (`> [!note] Title`) become quotes with a bold heading
- * - `![[embeds]]` and local images are replaced by a short note (attachments aren't imported)
+ * - `![[file.png]]`, `![](file.png)` and `![[file.pdf]]` become file markers (image/file blocks);
+ *   `![[Other note]]` becomes a page block; embeds of missing files become a short note
  * - `%%comments%%` are removed and `==highlights==` keep their text
  * Code blocks are left exactly as they are.
  */
-export function convertNote(text: string, resolve: Resolve): ConvertedNote {
+export function convertNote(
+  text: string,
+  resolve: Resolve,
+  resolveFile: ResolveFile = () => null,
+  notePath = "",
+): ConvertedNote {
   const { body, props } = splitFrontmatter(text);
   const unresolved: string[] = [];
   const skippedEmbeds: string[] = [];
+  const files: string[] = [];
 
   const skip = (what: string) => {
     skippedEmbeds.push(what);
     return `*(not imported: ${escapeText(what)})*`;
+  };
+  // Embeds get a block of their own (blank lines around them).
+  const embed = (target: string) => {
+    const file = resolveFile(target, notePath);
+    if (file) {
+      files.push(file);
+      return `\n\n${FILE_BLOCK_MARKER}${files.length - 1}\n\n`;
+    }
+    const page = isNote(target) || !/\.\w{1,5}$/.test(target) ? resolve(target) : null;
+    return page ? `\n\n${PAGE_BLOCK_MARKER}${page}\n\n` : skip(target);
   };
   const link = (target: string, anchor: string | undefined, alias: string | undefined, inline: boolean) => {
     const label = alias?.trim() || `${target}${anchor ?? ""}`.trim();
@@ -222,13 +290,13 @@ export function convertNote(text: string, resolve: Resolve): ConvertedNote {
       const name = kind.charAt(0).toUpperCase() + kind.slice(1).toLowerCase();
       return `${quote}**${heading.trim() ? `${name}: ${heading.trim()}` : name}**`;
     });
-    line = line.replace(/!\[\[([^\]]*)\]\]/g, (_m, target: string) => skip(target.split("|")[0].trim()));
-    line = line.replace(/!\[([^\]]*)\]\((?!https?:)([^)]*)\)/g, (_m, _alt: string, src: string) => skip(src.trim()));
+    line = line.replace(/!\[\[([^\]]*)\]\]/g, (_m, target: string) => embed(target.split("|")[0].split("#")[0].trim()));
+    line = line.replace(/!\[([^\]]*)\]\((?!https?:)([^)]*)\)/g, (_m, _alt: string, src: string) => embed(markdownSrc(src)));
     line = line.replace(WIKILINK, (_m, target: string, anchor?: string, alias?: string) => link(target, anchor, alias, true));
     line = line.replace(/==([^=\n]+)==/g, "$1");
     lines.push(line);
   }
-  return { markdown: lines.join("\n").trim(), unresolved, skippedEmbeds };
+  return { markdown: lines.join("\n").trim(), unresolved, skippedEmbeds, files };
 }
 
 /** "Tags: #a #b · status: draft" from the frontmatter (aliases are used for links, not shown). */

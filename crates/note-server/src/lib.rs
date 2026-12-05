@@ -6,6 +6,8 @@
 //! - `/api/auth/*` handles first-run setup, login and logout with an HttpOnly
 //!   session cookie, and device sign-in for desktop apps (`/api/auth/device`),
 //!   which returns a token sent as `Authorization: Bearer <token>`.
+//! - `POST /api/files` uploads a file (raw body) and `GET /api/files/<id>`
+//!   downloads it; pages refer to files as `notetaker-file:<id>`.
 //! - Everything else serves the built web app.
 //!
 //! CSRF: every `POST /api/...` must carry `X-Requested-With: note-taker`.
@@ -18,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration as StdDuration, Instant};
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -31,10 +33,10 @@ use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 use uuid::Uuid;
 
-use note_core::api::{BlockResponse, DeviceResponse, DocumentResponse, UserResponse, WorkspaceResponse};
+use note_core::api::{AttachmentResponse, BlockResponse, DeviceResponse, DocumentResponse, UserResponse, WorkspaceResponse};
 use note_core::error::{AppError, AppResult};
 use note_core::services::block_service::{self, BlockInput};
-use note_core::services::{auth_service, document_service, session_service, workspace_service};
+use note_core::services::{attachment_service, auth_service, document_service, session_service, workspace_service};
 
 pub const SESSION_COOKIE: &str = "note_session";
 pub const CSRF_HEADER: &str = "x-requested-with";
@@ -44,7 +46,8 @@ pub const CSRF_VALUE: &str = "note-taker";
 const MAX_FAILED_LOGINS: u32 = 10;
 const LOGIN_WINDOW: StdDuration = StdDuration::from_secs(15 * 60);
 
-/// Largest request body (a whole page is saved in one request).
+/// Largest request body (a whole page is saved in one request; files are at
+/// most `attachment_service::MAX_ATTACHMENT_BYTES`).
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 
 pub struct Config {
@@ -80,6 +83,8 @@ pub fn app(state: AppState) -> Router {
         .route("/auth/password", post(auth_password))
         .route("/auth/device", post(auth_device))
         .route("/auth/device/sign-out", post(auth_device_sign_out))
+        .route("/files", post(upload_file))
+        .route("/files/{id}", get(download_file))
         .route("/{command}", post(rpc))
         .layer(middleware::from_fn(require_csrf_header))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
@@ -408,6 +413,51 @@ async fn rpc(
         serde_json::from_slice(&body).map_err(|e| AppError::Invalid(format!("Invalid JSON: {e}")))?
     };
     Ok(Json(dispatch(&state.db, user_id, &command, args).await?))
+}
+
+// -------------------------------------------------------------------- files
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UploadQuery {
+    workspace_id: Uuid,
+    name: String,
+}
+
+/// `POST /api/files?workspaceId=…&name=…`: the file is the raw body, its type
+/// the `Content-Type` header. Answers with the file's `notetaker-file:` URL.
+async fn upload_file(
+    State(state): State<AppState>,
+    Query(query): Query<UploadQuery>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<Json<AttachmentResponse>> {
+    let user_id = current_user(&state, &headers).await?;
+    let mime = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let file =
+        attachment_service::create_attachment(&state.db, user_id, query.workspace_id, &query.name, mime, body.to_vec())
+            .await?;
+    Ok(Json(file.into()))
+}
+
+/// `GET /api/files/<id>`: the file, for the signed-in owner only.
+async fn download_file(State(state): State<AppState>, Path(id): Path<Uuid>, headers: HeaderMap) -> ApiResult<Response> {
+    let user_id = current_user(&state, &headers).await?;
+    let file = attachment_service::get_attachment(&state.db, user_id, id).await?;
+    let mime = file.mime_type.clone();
+    let disposition = attachment_service::content_disposition(&mime, &file.file_name);
+
+    let mut response = file.data.into_response();
+    let h = response.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream")),
+    );
+    h.insert(header::CONTENT_DISPOSITION, HeaderValue::from_str(&disposition).expect("percent-encoded"));
+    // A file never changes, but it is private.
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=31536000, immutable"));
+    h.insert("content-security-policy", HeaderValue::from_static("sandbox; default-src 'none'"));
+    Ok(response)
 }
 
 fn args<T: DeserializeOwned>(value: Value) -> AppResult<T> {

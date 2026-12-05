@@ -10,13 +10,14 @@ use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, ModelTrait, Set
 use serde_json::json;
 use uuid::Uuid;
 
+use super::attachment_service::*;
 use super::auth_service::*;
 use super::block_service::*;
 use super::document_service::*;
 use super::session_service::*;
 use super::workspace_service::*;
 use crate::db::{self, DbConfig};
-use crate::entities::{blocks, documents, users, workspaces};
+use crate::entities::{attachments, blocks, documents, users, workspaces};
 use crate::error::AppError;
 
 /// Serialises migrations when several tests hit the same server database at once.
@@ -568,6 +569,7 @@ async fn seed_for_transfer(db: &DatabaseConnection) -> Uuid {
     ])
     .await
     .unwrap();
+    create_attachment(db, user.id, ws.id, "photo.png", "image/png", vec![0, 1, 2, 3, 255]).await.unwrap();
     ws.id
 }
 
@@ -601,6 +603,17 @@ async fn assert_same_notes(a: &DatabaseConnection, b: &DatabaseConnection) {
     };
     assert_eq!(docs(a).await, docs(b).await, "pages identical");
     assert_eq!(blks(a).await, blks(b).await, "blocks identical");
+    let files = |db: &DatabaseConnection| {
+        let db = db.clone();
+        async move {
+            let mut v = attachments::Entity::find().all(&db).await.unwrap();
+            v.sort_by_key(|x| x.id);
+            v.into_iter()
+                .map(|x| attachments::Model { created_at: micros(x.created_at), updated_at: micros(x.updated_at), ..x })
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(files(a).await, files(b).await, "files identical");
 }
 
 #[tokio::test]
@@ -611,7 +624,7 @@ async fn transfer_copies_everything_unchanged() {
 
     let copied = crate::transfer::copy_all(&source, &target).await.unwrap();
     assert_eq!(copied, crate::transfer::count(&source).await.unwrap());
-    assert_eq!((copied.documents, copied.blocks), (4, 2));
+    assert_eq!((copied.documents, copied.blocks, copied.attachments), (4, 2, 1));
     assert_same_notes(&source, &target).await;
 
     // The copy works with the normal services: same user, same tree, trash intact.
@@ -741,4 +754,88 @@ fn sqlite_url_from_windows_path() {
 fn errors_serialize_with_kind_and_message() {
     let v = serde_json::to_value(AppError::NotFound("Document")).unwrap();
     assert_eq!(v, json!({ "kind": "notFound", "message": "Document not found" }));
+}
+
+// ---------------------------------------------------------------- attachments
+
+/// Make an attachment look old enough for the unused-file sweep.
+async fn backdate(db: &DatabaseConnection, id: Uuid) {
+    let mut a: attachments::ActiveModel = attachments::Entity::find_by_id(id).one(db).await.unwrap().unwrap().into();
+    a.created_at = Set(chrono::Utc::now() - chrono::Duration::hours(2));
+    a.update(db).await.unwrap();
+}
+
+fn image_block(url: &str) -> BlockInput {
+    BlockInput { id: None, block_type: "image".into(), content: json!({ "type": "image", "props": { "url": url } }) }
+}
+
+#[tokio::test]
+async fn attachments_store_and_check_ownership() {
+    let db = test_db().await;
+    let (user, ws) = seed_workspace(&db).await;
+    let data = vec![0u8, 1, 2, 255];
+
+    let a = create_attachment(&db, user, ws.id, "C:\\pics/photo 1.png", "Image/PNG", data.clone()).await.unwrap();
+    assert_eq!((a.file_name.as_str(), a.mime_type.as_str(), a.size), ("photo 1.png", "image/png", 4));
+    let back = get_attachment(&db, user, a.id).await.unwrap();
+    assert_eq!(back.data, data);
+
+    let odd = create_attachment(&db, user, ws.id, "  ", "text/html; charset=utf-8", vec![]).await.unwrap();
+    assert_eq!((odd.file_name.as_str(), odd.mime_type.as_str()), ("file", "application/octet-stream"));
+
+    let too_big = vec![0u8; MAX_ATTACHMENT_BYTES + 1];
+    assert!(matches!(create_attachment(&db, user, ws.id, "big.bin", "application/octet-stream", too_big).await, Err(AppError::Invalid(_))));
+
+    let (intruder, other_ws) = seed_workspace(&db).await;
+    assert!(matches!(get_attachment(&db, intruder, a.id).await, Err(AppError::NotFound(_))));
+    assert!(matches!(create_attachment(&db, intruder, ws.id, "x", "image/png", vec![1]).await, Err(AppError::NotFound(_))));
+    assert!(matches!(get_attachment(&db, user, Uuid::new_v4()).await, Err(AppError::NotFound(_))));
+    assert!(create_attachment(&db, intruder, other_ws.id, "x", "image/png", vec![1]).await.is_ok());
+}
+
+#[tokio::test]
+async fn unused_attachments_are_swept_after_a_grace_period() {
+    let db = test_db().await;
+    let (user, ws) = seed_workspace(&db).await;
+    let page = create_document(&db, user, ws.id, "Pics", None).await.unwrap();
+    let used = create_attachment(&db, user, ws.id, "used.png", "image/png", vec![1]).await.unwrap();
+    let unused = create_attachment(&db, user, ws.id, "unused.png", "image/png", vec![2]).await.unwrap();
+    let fresh = create_attachment(&db, user, ws.id, "fresh.png", "image/png", vec![3]).await.unwrap();
+    for id in [used.id, unused.id] {
+        backdate(&db, id).await;
+    }
+    let url = format!("{FILE_URL_SCHEME}{}", used.id);
+    save_document_blocks(&db, user, page.id, vec![image_block(&url), block(None, "paragraph", "hi")]).await.unwrap();
+
+    assert_eq!(delete_unused_attachments(&db, user, ws.id).await.unwrap(), 1);
+    assert!(get_attachment(&db, user, unused.id).await.is_err());
+    assert!(get_attachment(&db, user, used.id).await.is_ok());
+    assert!(get_attachment(&db, user, fresh.id).await.is_ok());
+
+    // In the trash the page still uses it; deleting the page forever frees it.
+    archive_document(&db, user, page.id).await.unwrap();
+    assert_eq!(delete_unused_attachments(&db, user, ws.id).await.unwrap(), 0);
+    delete_document_permanently(&db, user, page.id).await.unwrap();
+    assert!(get_attachment(&db, user, used.id).await.is_err());
+    assert!(get_attachment(&db, user, fresh.id).await.is_ok());
+
+    let (intruder, _) = seed_workspace(&db).await;
+    assert!(delete_unused_attachments(&db, intruder, ws.id).await.is_err());
+}
+
+#[tokio::test]
+async fn deleting_a_workspace_deletes_its_attachments() {
+    let db = test_db().await;
+    let (user, ws) = seed_workspace(&db).await;
+    create_workspace(&db, user, "Second").await.unwrap();
+    let a = create_attachment(&db, user, ws.id, "a.png", "image/png", vec![1]).await.unwrap();
+    delete_workspace(&db, user, ws.id).await.unwrap();
+    assert!(attachments::Entity::find_by_id(a.id).one(&db).await.unwrap().is_none());
+}
+
+#[test]
+fn referenced_ids_finds_file_urls() {
+    let id = Uuid::new_v4();
+    let text = format!(r#"{{"url":"{FILE_URL_SCHEME}{id}","x":"{FILE_URL_SCHEME}nope","y":"{FILE_URL_SCHEME}"}}"#);
+    assert_eq!(referenced_ids(&text), vec![id]);
 }

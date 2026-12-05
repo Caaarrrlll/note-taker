@@ -83,6 +83,8 @@ The app signs this computer in, then copies every page into the server workspace
 - **SQLite:** back up the `/data` folder. For a consistent copy, stop the container first, or copy `notes.db` together with `notes.db-wal`.
 - **PostgreSQL / MariaDB:** use that database's usual dump tools (`pg_dump`, `mariadb-dump`).
 
+Images and files in pages are stored in the database too (at most 15 MB each), so these backups include them. Expect the database to grow with the files people add; files no page uses any more are deleted when a page is deleted forever.
+
 ## Updating
 
 Pull the new image and recreate the container. Database migrations run automatically on start.

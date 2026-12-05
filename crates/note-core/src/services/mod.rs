@@ -1,3 +1,4 @@
+pub mod attachment_service;
 pub mod auth_service;
 pub mod block_service;
 pub mod document_service;

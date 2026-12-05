@@ -53,7 +53,7 @@ export function ImportDialog({ api, workspaceId, spaceHasPages, onImported, onCl
       name: root.slice(root.lastIndexOf("/") + 1) || "Obsidian vault",
       files: files
         .filter((f) => f.webkitRelativePath.startsWith(prefix))
-        .map((f) => ({ path: f.webkitRelativePath.slice(prefix.length), read: () => f.text() })),
+        .map((f) => ({ path: f.webkitRelativePath.slice(prefix.length), file: f })),
     });
     setPhase({ kind: "choose" });
   };
@@ -98,8 +98,8 @@ export function ImportDialog({ api, workspaceId, spaceHasPages, onImported, onCl
           ) : (
             <>
               <p className="hint">
-                Choose your vault folder. Notes become pages, folders become pages holding their notes, and [[links]]
-                between notes keep working. Attachments and embeds aren't imported yet; the report lists them.
+                Choose your vault folder. Notes become pages, folders become pages holding their notes, [[links]]
+                between notes keep working, and the images and files your notes use come along.
               </p>
               <input
                 ref={input}
@@ -120,7 +120,8 @@ export function ImportDialog({ api, workspaceId, spaceHasPages, onImported, onCl
               {summary && (
                 <p className="hint">
                   {plural(summary.notes, "note")} in {plural(summary.folders, "folder")}.
-                  {summary.skipped > 0 && ` ${plural(summary.skipped, "other file")} (attachments) will be skipped.`}
+                  {summary.skipped > 0 &&
+                    ` ${plural(summary.skipped, "other file")}: the ones your notes use are imported (at most 15 MB each).`}
                 </p>
               )}
               {vault && !spaceHasPages && (
@@ -195,7 +196,7 @@ function ImportResult({ report }: { report: ImportReport }) {
       )}
       {report.embeds.length > 0 && (
         <details>
-          <summary>{plural(count(report.embeds), "embed or image", "embeds and images")} not imported</summary>
+          <summary>{plural(count(report.embeds), "embed points", "embeds point")} to files that aren't in the vault</summary>
           <ul className="import-list">
             {report.embeds.map((item) => (
               <li key={item.note}>
@@ -205,9 +206,22 @@ function ImportResult({ report }: { report: ImportReport }) {
           </ul>
         </details>
       )}
+      {report.files > 0 && <p className="hint">{plural(report.files, "image or file", "images and files")} imported.</p>}
+      {report.failedFiles.length > 0 && (
+        <details open>
+          <summary>{plural(report.failedFiles.length, "file")} couldn't be imported</summary>
+          <ul className="import-list">
+            {report.failedFiles.map((item) => (
+              <li key={item.path}>
+                {item.path}: {item.message}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {report.skippedFiles.length > 0 && (
         <details>
-          <summary>{plural(report.skippedFiles.length, "other file")} skipped</summary>
+          <summary>{plural(report.skippedFiles.length, "file")} no note uses (skipped)</summary>
           <ul className="import-list">
             {report.skippedFiles.map((path) => (
               <li key={path}>{path}</li>

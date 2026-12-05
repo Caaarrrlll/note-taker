@@ -4,6 +4,8 @@ import {
   aliasesOf,
   buildTree,
   convertNote,
+  FILE_BLOCK_MARKER,
+  makeFileResolver,
   findVaultRoot,
   makeResolver,
   PAGE_BLOCK_MARKER,
@@ -131,5 +133,40 @@ describe("convertNote", () => {
         "\n",
       ),
     );
+  });
+});
+
+describe("embedded files", () => {
+  const files = makeFileResolver(["attachments/photo.png", "Projects/img/plan 1.png", "photo.png", "docs/Guide.pdf"]);
+  const resolve = makeResolver([{ path: "Projects/Garden.md", id: "g1", aliases: [] }]);
+
+  it("finds files by path, relative to the note, then by name (shortest path first)", () => {
+    expect(files("attachments/photo.png", "A.md")).toBe("attachments/photo.png");
+    expect(files("img/plan 1.png", "Projects/Garden.md")).toBe("Projects/img/plan 1.png");
+    expect(files("../photo.png", "Projects/Garden.md")).toBe("photo.png");
+    expect(files("PHOTO.PNG", "Deep/Down/Note.md")).toBe("photo.png");
+    expect(files("/guide.pdf", "x.md")).toBe("docs/Guide.pdf");
+    expect(files("missing.png", "x.md")).toBeNull();
+  });
+
+  it("turns embeds into file and page markers on their own lines", () => {
+    const { markdown, files: used, skippedEmbeds } = convertNote(
+      "Look: ![[photo.png|200]] and ![plan](img/plan%201.png)\n![[Guide.pdf]]\n![[Garden]]\n![[gone.png]]",
+      resolve,
+      files,
+      "Projects/Garden.md",
+    );
+    expect(used).toEqual(["photo.png", "Projects/img/plan 1.png", "docs/Guide.pdf"]);
+    expect(skippedEmbeds).toEqual(["gone.png"]);
+    const lines = markdown.split("\n").filter(Boolean);
+    expect(lines).toEqual([
+      "Look: ",
+      `${FILE_BLOCK_MARKER}0`,
+      " and ",
+      `${FILE_BLOCK_MARKER}1`,
+      `${FILE_BLOCK_MARKER}2`,
+      `${PAGE_BLOCK_MARKER}g1`,
+      "*(not imported: gone.png)*",
+    ]);
   });
 });

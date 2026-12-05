@@ -1,6 +1,6 @@
 //! Copy a whole notes database to another one (SQLite, PostgreSQL or
-//! MariaDB/MySQL, in any direction): users, workspaces, pages and blocks, with
-//! their IDs and timestamps unchanged.
+//! MariaDB/MySQL, in any direction): users, workspaces, pages, blocks and
+//! files (attachments), with their IDs and timestamps unchanged.
 //!
 //! The target must be empty (freshly migrated). Everything is written in one
 //! transaction, then the row counts are compared; on any error nothing is kept
@@ -8,11 +8,12 @@
 
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, IntoActiveModel,
-    PaginatorTrait, QueryFilter, QueryOrder, TransactionTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
+use uuid::Uuid;
 use serde::Serialize;
 
-use crate::entities::{blocks, documents, users, workspaces};
+use crate::entities::{attachments, blocks, documents, users, workspaces};
 use crate::error::{AppError, AppResult};
 
 /// Rows per INSERT: keeps every statement under SQLite's bound-parameter limit.
@@ -25,6 +26,7 @@ pub struct Counts {
     pub workspaces: u64,
     pub documents: u64,
     pub blocks: u64,
+    pub attachments: u64,
 }
 
 impl Counts {
@@ -39,6 +41,7 @@ pub async fn count<C: ConnectionTrait>(db: &C) -> AppResult<Counts> {
         workspaces: workspaces::Entity::find().count(db).await?,
         documents: documents::Entity::find().count(db).await?,
         blocks: blocks::Entity::find().count(db).await?,
+        attachments: attachments::Entity::find().count(db).await?,
     })
 }
 
@@ -98,6 +101,20 @@ pub async fn copy_all(source: &DatabaseConnection, target: &DatabaseConnection) 
             .await?;
     }
     insert_all(&txn, all_blocks).await?;
+
+    // Files one at a time: each can be megabytes, so neither batch them nor
+    // hold them all in memory.
+    let attachment_ids: Vec<Uuid> = attachments::Entity::find()
+        .select_only()
+        .column(attachments::Column::Id)
+        .into_tuple()
+        .all(source)
+        .await?;
+    for id in attachment_ids {
+        if let Some(file) = attachments::Entity::find_by_id(id).one(source).await? {
+            insert_all(&txn, vec![file]).await?;
+        }
+    }
 
     let copied = count(&txn).await?;
     if copied != expected {
