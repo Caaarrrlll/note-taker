@@ -1,10 +1,4 @@
 {
   "rust-analyzer.check.command": "clippy",
-  "rust-analyzer.linkedProjects": [
-    "./Cargo.toml"
-  ],
-  "cSpell.words": [
-    "tauri",
-    "Unraid"
-  ]
+  "rust-analyzer.linkedProjects": ["./Cargo.toml"]
 }
