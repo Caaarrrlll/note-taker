@@ -38,16 +38,26 @@ export function useThemeChoice(): ThemeChoice {
 /** "light" | "dark": the theme choice, or the OS setting (live) for "system". */
 export function useColorScheme(): "light" | "dark" {
   const choice = useThemeChoice();
-  const [osDark, setOsDark] = useState(() => window.matchMedia(DARK_QUERY).matches);
-  useEffect(() => {
-    const mql = window.matchMedia(DARK_QUERY);
-    const onChange = (e: MediaQueryListEvent) => setOsDark(e.matches);
-    mql.addEventListener("change", onChange);
-    return () => mql.removeEventListener("change", onChange);
-  }, []);
+  const osDark = useMediaQuery(DARK_QUERY);
   if (choice !== "system") return choice;
   return osDark ? "dark" : "light";
 }
+
+/** Whether a CSS media query matches, updated live. */
+export function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const mql = window.matchMedia(query);
+    setMatches(mql.matches);
+    const onChange = (e: MediaQueryListEvent) => setMatches(e.matches);
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, [query]);
+  return matches;
+}
+
+/** Narrow screens (phones, iPad Split View): the sidebar slides over the page. */
+export const NARROW_QUERY = "(max-width: 700px)";
 
 /** localStorage that never throws (it can be unavailable). */
 export const storage = {
