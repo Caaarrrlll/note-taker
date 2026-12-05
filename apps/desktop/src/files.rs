@@ -6,11 +6,14 @@
 //!   block's `notetaker-file:<id>` can be shown: the frontend turns it into
 //!   `convertFileSrc("<space id>/<file id>", "notetaker-file")`.
 //!
-//! Both work for every kind of space; remote spaces go to the server.
+//! Both work for every kind of space. A remote space stores new files in its
+//! copy and queues the upload; server files are kept in the copy the first
+//! time they're shown (sync.rs).
 //!
 //! `save_export` saves a Markdown export (a zip) where the user picks.
 
 use percent_encoding::percent_decode_str;
+use sea_orm::TransactionTrait;
 use tauri::http::{header, Response, StatusCode};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -22,6 +25,7 @@ use note_core::error::{AppError, AppResult};
 use note_core::services::attachment_service;
 
 use crate::spaces::Spaces;
+use crate::sync;
 
 pub const PROTOCOL: &str = "notetaker-file";
 
@@ -76,13 +80,14 @@ pub async fn upload_attachment(spaces: State<'_, Spaces>, request: Request<'_>) 
     };
     let data = data.clone();
 
-    if let Some(remote) = spaces.remote(&space_id)? {
-        return remote.client.upload(workspace_id, &file_name, &mime_type, data).await;
-    }
     let space = spaces.open(&space_id).await?;
+    let _lock = space.write_lock().await;
+    let txn = space.db.begin().await?;
     let file =
-        attachment_service::create_attachment(&space.db, space.user_id, workspace_id, &file_name, &mime_type, data)
-            .await?;
+        attachment_service::create_attachment(&txn, space.user_id, workspace_id, &file_name, &mime_type, data).await?;
+    space.queue(&txn, None, "upload_attachment", serde_json::json!({ "id": file.id })).await?;
+    txn.commit().await?;
+    space.changed();
     Ok(file.into())
 }
 
@@ -118,11 +123,11 @@ async fn load<R: Runtime>(app: &AppHandle<R>, path: &str) -> AppResult<(String, 
     let file_id = Uuid::parse_str(file_id).map_err(|_| AppError::NotFound("File"))?;
 
     let spaces = app.state::<Spaces>();
-    if let Some(remote) = spaces.remote(space_id)? {
-        return remote.client.download(file_id).await;
-    }
     let space = spaces.open(space_id).await?;
-    let file = attachment_service::get_attachment(&space.db, space.user_id, file_id).await?;
+    let file = match (attachment_service::get_attachment(&space.db, space.user_id, file_id).await, &space.sync) {
+        (Err(AppError::NotFound(_)), Some(handle)) => sync::fetch_file(handle, &space.db, space.user_id, file_id).await?,
+        (result, _) => result?,
+    };
     let disposition = attachment_service::content_disposition(&file.mime_type, &file.file_name);
     Ok((file.mime_type, disposition, file.data))
 }

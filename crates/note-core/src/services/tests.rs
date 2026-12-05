@@ -941,3 +941,57 @@ fn block_text_and_snippets() {
     assert_eq!(snippet("Short\ntext", &["missing"]), "Short text");
     assert_eq!(snippet("İstanbul ÜBER alles", &["über"]), "İstanbul ÜBER alles");
 }
+fn paragraph(text: &str) -> BlockInput {
+    BlockInput {
+        id: None,
+        block_type: "paragraph".into(),
+        content: json!({ "type": "paragraph", "content": [{ "type": "text", "text": text }] }),
+    }
+}
+
+#[tokio::test]
+async fn offline_sync_ids_checked_saves_and_changes_since() {
+    use super::sync_service::changes_since;
+
+    let db = test_db().await;
+    let (user, ws) = seed_workspace(&db).await;
+
+    // Client-chosen IDs; creating the same page or file again returns it.
+    let id = Uuid::new_v4();
+    let page = create_document_with_id(&db, user, ws.id, Some(id), "Offline", None).await.unwrap();
+    assert_eq!(page.id, id);
+    let again = create_document_with_id(&db, user, ws.id, Some(id), "Other title", None).await.unwrap();
+    assert_eq!(again.title, "Offline");
+    let file_id = Uuid::new_v4();
+    let file = create_attachment_with_id(&db, user, ws.id, Some(file_id), "a.png", "image/png", vec![1]).await.unwrap();
+    assert_eq!(file.id, file_id);
+    create_attachment_with_id(&db, user, ws.id, Some(file_id), "a.png", "image/png", vec![1]).await.unwrap();
+
+    // A save checked against the time last seen; a stale time is a conflict.
+    let first = save_document_blocks_checked(&db, user, id, vec![paragraph("one")], None).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let second = save_document_blocks_checked(&db, user, id, vec![paragraph("two")], Some(first)).await.unwrap();
+    assert!(second > first);
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let stale = save_document_blocks_checked(&db, user, id, vec![paragraph("three")], Some(first)).await;
+    assert!(matches!(stale, Err(AppError::Conflict(_))), "{stale:?}");
+    let back = get_document_blocks(&db, user, id).await.unwrap();
+    assert_eq!(back[0].content["content"][0]["text"], "two", "a refused save changes nothing");
+    // The time the server answered is what the next check uses.
+    let stored = get_owned_document(&db, user, id).await.unwrap().updated_at;
+    save_document_blocks_checked(&db, user, id, vec![paragraph("four")], Some(stored)).await.unwrap();
+
+    // Changes since a time: changed pages with their blocks, and every page ID.
+    let other = create_document(&db, user, ws.id, "Untouched", None).await.unwrap();
+    let all = changes_since(&db, user, ws.id, None).await.unwrap();
+    assert_eq!(all.documents.len(), 2);
+    assert_eq!(all.document_ids.len(), 2);
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let mark = chrono::Utc::now();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    update_document_title(&db, user, id, "Renamed").await.unwrap();
+    let later = changes_since(&db, user, ws.id, Some(mark)).await.unwrap();
+    assert_eq!(later.documents.iter().map(|d| d.id).collect::<Vec<_>>(), vec![id]);
+    assert_eq!(later.blocks.len(), 1);
+    assert!(later.document_ids.contains(&other.id));
+}

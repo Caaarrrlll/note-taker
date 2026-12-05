@@ -5,6 +5,21 @@ use tauri::State;
 use note_core::db::server::ServerSettings;
 use note_core::error::AppResult;
 use crate::spaces::{ServerCheck, Space, Spaces};
+use crate::sync::SyncStatus;
+
+/// A remote space's sync state (`null` for other spaces). Changes also arrive
+/// as `sync-status` events.
+#[tauri::command]
+pub async fn get_sync_status(spaces: State<'_, Spaces>, space_id: String) -> AppResult<Option<SyncStatus>> {
+    Ok(spaces.sync_status(&space_id).await)
+}
+
+/// Sync a remote space now (the "Sync now" button).
+#[tauri::command]
+pub async fn sync_now(spaces: State<'_, Spaces>, space_id: String) -> AppResult<()> {
+    spaces.open(&space_id).await?.changed();
+    Ok(())
+}
 
 #[tauri::command]
 pub fn list_spaces(spaces: State<'_, Spaces>) -> Vec<Space> {

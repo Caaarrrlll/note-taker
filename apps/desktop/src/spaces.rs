@@ -8,10 +8,14 @@
 //! Keychain, Secret Service). Each space's database keeps its own local user and
 //! workspace, created on first open. Connections are opened lazily, one pool per
 //! space.
+//!
+//! A remote space (a workspace on a Note Taker server) is opened as the
+//! device's SQLite copy of that workspace, kept in sync in the background
+//! (sync.rs).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait, Statement};
 use serde::{Deserialize, Serialize};
@@ -26,6 +30,7 @@ use note_core::api::WorkspaceResponse;
 use note_core::services::{auth_service, workspace_service};
 
 use crate::remote::{self, RemoteClient};
+use crate::sync::{self, SyncHandle};
 
 /// File name of the first space, so installs from before spaces keep their notes.
 const LEGACY_DB_FILE: &str = db::DEFAULT_SQLITE_FILE;
@@ -98,7 +103,7 @@ fn save_password(space_id: &str, password: &str) -> AppResult<()> {
 }
 
 /// The stored password; empty if none was saved.
-fn load_password(space_id: &str) -> AppResult<String> {
+pub(crate) fn load_password(space_id: &str) -> AppResult<String> {
     match keychain_entry(space_id)?.get_password() {
         Ok(password) => Ok(password),
         Err(keyring::Error::NoEntry) => Ok(String::new()),
@@ -129,6 +134,39 @@ struct SpacesFile {
 pub struct OpenSpace {
     pub db: DatabaseConnection,
     pub user_id: Uuid,
+    /// Remote spaces: the sync of this copy with the server.
+    pub sync: Option<Arc<SyncHandle>>,
+}
+
+impl OpenSpace {
+    /// Hold while changing a remote space's copy (a pull waits meanwhile).
+    pub async fn write_lock(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        match &self.sync {
+            Some(handle) => Some(handle.write_lock.lock().await),
+            None => None,
+        }
+    }
+
+    /// Queue a change for the server (remote spaces only), in the change's transaction.
+    pub async fn queue<C: ConnectionTrait>(
+        &self,
+        db: &C,
+        document_id: Option<Uuid>,
+        command: &str,
+        args: serde_json::Value,
+    ) -> AppResult<()> {
+        if self.sync.is_some() {
+            sync::queue(db, document_id, command, args).await?;
+        }
+        Ok(())
+    }
+
+    /// A change was made: sync soon.
+    pub fn changed(&self) {
+        if let Some(handle) = &self.sync {
+            handle.changed();
+        }
+    }
 }
 
 pub struct Spaces {
@@ -139,6 +177,8 @@ pub struct Spaces {
     list: Mutex<Vec<Space>>,
     open: AsyncMutex<HashMap<String, OpenSpace>>,
     remotes: Mutex<HashMap<String, RemoteSpace>>,
+    /// Where sync status changes go (the app sends them to its window).
+    on_sync_status: OnceLock<sync::StatusListener>,
 }
 
 fn validate_name(name: &str) -> AppResult<String> {
@@ -184,6 +224,7 @@ impl Spaces {
             list: Mutex::new(spaces),
             open: AsyncMutex::new(HashMap::new()),
             remotes: Mutex::new(HashMap::new()),
+            on_sync_status: OnceLock::new(),
         };
 
         if this.list().is_empty() {
@@ -249,7 +290,12 @@ impl Spaces {
         let db = db::connect(config).await?;
         let user = auth_service::ensure_local_user(&db).await?;
         workspace_service::ensure_default_workspace(&db, user.id).await?;
-        Ok(OpenSpace { db, user_id: user.id })
+        Ok(OpenSpace { db, user_id: user.id, sync: None })
+    }
+
+    /// Called with each remote space's sync status after every sync.
+    pub fn on_sync_status(&self, listener: sync::StatusListener) {
+        let _ = self.on_sync_status.set(listener);
     }
 
     /// The space's database, opening it (and creating it on first use) if needed.
@@ -259,15 +305,77 @@ impl Spaces {
             return Ok(space.clone());
         }
         let space = self.get(id)?;
-        let opened = Self::connect(&self.db_config(&space)?, space.path.as_deref()).await?;
+        let opened = match &space.remote {
+            Some(settings) => self.open_remote(&space, settings).await?,
+            None => Self::connect(&self.db_config(&space)?, space.path.as_deref()).await?,
+        };
         open.insert(space.id, opened.clone());
         Ok(opened)
     }
 
+    /// A remote space: the device's copy, synced from the server the first
+    /// time (which needs the server), then kept in sync in the background.
+    async fn open_remote(&self, space: &Space, settings: &RemoteSettings) -> AppResult<OpenSpace> {
+        let path = sync::cache_path(&self.data_dir, &space.id);
+        std::fs::create_dir_all(&self.data_dir)
+            .map_err(|e| AppError::Invalid(format!("Cannot create folder {}: {e}", self.data_dir.display())))?;
+        let db = db::connect(&DbConfig { url: db::sqlite_url_for(&path), max_connections: None }).await?;
+        let user = auth_service::ensure_local_user(&db).await?;
+        sync::prepare(&db, user.id, settings.workspace_id, &space.name).await?;
+
+        let handle = SyncHandle::new(&space.id, settings.workspace_id, &settings.url);
+        if sync::last_sync(&db).await?.is_none() {
+            let status = sync::sync_once(&handle, &db).await;
+            if sync::last_sync(&db).await?.is_none() {
+                let _ = db.close().await;
+                let _ = std::fs::remove_file(&path);
+                return Err(match status.state {
+                    "signedOut" => AppError::Unauthenticated,
+                    _ => AppError::Unreachable(status.message.unwrap_or_else(|| "Couldn't sync this space".into())),
+                });
+            }
+        }
+        sync::spawn(handle.clone(), db.clone(), self.on_sync_status.get().cloned());
+        Ok(OpenSpace { db, user_id: user.id, sync: Some(handle) })
+    }
+
     async fn close(&self, id: &str) {
         if let Some(space) = self.open.lock().await.remove(id) {
+            if let Some(handle) = &space.sync {
+                handle.stop();
+            }
             let _ = space.db.close().await;
         }
+    }
+
+    /// Refuse when a remote space's copy has changes the server hasn't got yet.
+    async fn ensure_nothing_waiting(&self, id: &str) -> AppResult<()> {
+        let path = sync::cache_path(&self.data_dir, id);
+        if !path.exists() {
+            return Ok(());
+        }
+        let config = DbConfig { url: db::sqlite_url_for(&path), max_connections: None };
+        let waiting = match self.open.lock().await.get(id) {
+            Some(open) => sync::pending(&open.db).await?,
+            None => {
+                let cache = db::connect(&config).await?;
+                let waiting = sync::pending(&cache).await.unwrap_or(0);
+                let _ = cache.close().await;
+                waiting
+            }
+        };
+        if waiting > 0 {
+            return Err(AppError::Invalid(format!(
+                "{waiting} change(s) in this space haven't reached the server yet. Connect to the server and \
+                 wait for the space to sync first."
+            )));
+        }
+        Ok(())
+    }
+
+    /// A remote space's sync status (`None` for other spaces or when not open).
+    pub async fn sync_status(&self, id: &str) -> Option<sync::SyncStatus> {
+        self.open.lock().await.get(id)?.sync.as_ref().map(|h| h.status())
     }
 
     fn ensure_path_unused(&self, path: &Path, except_id: Option<&str>) -> AppResult<()> {
@@ -580,6 +688,16 @@ impl Spaces {
             }
         };
 
+        // Another server or workspace: the device's copy belongs to the old one.
+        // Changes still waiting for the old one must not be lost or sent to the new one.
+        let moved = url != old.url || workspace_id != old.workspace_id;
+        if moved {
+            if let Err(e) = self.ensure_nothing_waiting(id).await {
+                remote::sign_out(&url, &token).await;
+                return Err(e);
+            }
+        }
+
         if let Ok(old_token) = load_password(id) {
             if !old_token.is_empty() {
                 remote::sign_out(&old.url, &old_token).await;
@@ -594,6 +712,10 @@ impl Spaces {
         };
         self.save()?;
         self.remotes.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        if moved {
+            self.close(id).await;
+            let _ = std::fs::remove_file(sync::cache_path(&self.data_dir, id));
+        }
         Ok(updated)
     }
 
@@ -604,10 +726,17 @@ impl Spaces {
         if self.list().len() == 1 {
             return Err(AppError::Invalid("You can't remove the only space".into()));
         }
+        // Changes made offline would be lost with the device's copy.
+        if space.remote.is_some() {
+            self.ensure_nothing_waiting(id).await?;
+        }
         self.close(id).await;
         self.remotes.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         self.list.lock().unwrap_or_else(|e| e.into_inner()).retain(|s| s.id != id);
         self.save()?;
+        if space.remote.is_some() {
+            let _ = std::fs::remove_file(sync::cache_path(&self.data_dir, id));
+        }
         if let Some(remote) = &space.remote {
             if let Ok(token) = load_password(id) {
                 remote::sign_out(&remote.url, &token).await;
@@ -690,7 +819,7 @@ impl Spaces {
             return Err(e);
         }
         let user = auth_service::ensure_local_user(&target_db).await?;
-        let target = OpenSpace { db: target_db, user_id: user.id };
+        let target = OpenSpace { db: target_db, user_id: user.id, sync: None };
 
         let moved = {
             let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
@@ -1009,7 +1138,7 @@ mod tests {
             let content = json!({ "type": "paragraph", "content": [{ "type": "text", "text": "over HTTPS" }] });
             let blocks = vec![BlockInput { id: None, block_type: "paragraph".into(), content: content.clone() }];
             client
-                .call::<()>("save_document_blocks", json!({ "documentId": doc.id, "blocks": blocks }))
+                .call::<serde_json::Value>("save_document_blocks", json!({ "documentId": doc.id, "blocks": blocks }))
                 .await
                 .unwrap();
             let back: Vec<BlockResponse> = client.call("get_document_blocks", json!({ "documentId": doc.id })).await.unwrap();
@@ -1119,6 +1248,163 @@ mod tests {
             let spaces = load(&dir);
             let id = spaces.list()[0].id.clone();
             assert!(matches!(spaces.remove(&id).await, Err(AppError::Invalid(_))));
+        });
+    }
+
+    /// Offline sync (sync.rs) against a real note-server: a first pull, changes
+    /// made offline sent in order, a conflict saved as a copy, files uploaded
+    /// with their IDs, pages deleted on the server, an unreachable server, and
+    /// the outbox surviving a restart.
+    #[test]
+    fn remote_copy_syncs_offline_changes_and_keeps_conflicts() {
+        use note_core::api::{BlockResponse, DocumentResponse};
+        use note_core::services::block_service::{self, BlockInput};
+        use note_core::services::{attachment_service, search_service};
+        use sea_orm::TransactionTrait;
+        use serde_json::{json, Value};
+
+        let para = |text: &str| BlockInput {
+            id: None,
+            block_type: "paragraph".into(),
+            content: json!({ "type": "paragraph", "content": [{ "type": "text", "text": text, "styles": {} }] }),
+        };
+        let text_of = |blocks: &[BlockResponse]| -> String {
+            blocks.iter().map(|b| b.content["content"][0]["text"].as_str().unwrap_or("").to_string()).collect()
+        };
+
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        tauri::async_runtime::block_on(async {
+            // Server with an account, a workspace and two pages.
+            let base = start_note_server().await;
+            reqwest::Client::new()
+                .post(format!("{base}/api/auth/setup"))
+                .header("X-Requested-With", "note-taker")
+                .json(&json!({ "email": "me@example.com", "displayName": "Me", "password": "correct horse battery" }))
+                .send()
+                .await
+                .unwrap();
+            let token = remote::sign_in(&base, "me@example.com", "correct horse battery", "test").await.unwrap();
+            let server = RemoteClient::new(&base, token).unwrap();
+            let ws = Spaces::link_workspace(&server, "Personal", None).await.unwrap();
+            let create = |title: &str| json!({ "workspaceId": ws, "title": title, "parentId": null });
+            let shared: DocumentResponse = server.call("create_document", create("Shared")).await.unwrap();
+            let other: DocumentResponse = server.call("create_document", create("Other")).await.unwrap();
+            server
+                .call::<Value>("save_document_blocks", json!({ "documentId": shared.id, "blocks": [para("version one")] }))
+                .await
+                .unwrap();
+
+            // The device's copy, in a file (to reopen it later).
+            let dir = temp_dir();
+            let path = dir.join("remote-test.db");
+            let config = DbConfig { url: db::sqlite_url_for(&path), max_connections: None };
+            let cache = db::connect(&config).await.unwrap();
+            let user = auth_service::ensure_local_user(&cache).await.unwrap();
+            sync::prepare(&cache, user.id, ws, "Personal").await.unwrap();
+            let handle = SyncHandle::new("test-space", ws, &base);
+            let space = OpenSpace { db: cache.clone(), user_id: user.id, sync: Some(handle.clone()) };
+
+            // First sync: the copy has the server's pages, searchable.
+            let status = sync::sync_with(&handle, &cache, Ok(server.clone())).await;
+            assert_eq!(status.state, "synced");
+            assert_eq!(status.changed_documents.len(), 2);
+            let local = document_service::list_documents(&cache, user.id, ws).await.unwrap();
+            assert_eq!(local.len(), 2);
+            let hits = search_service::search_documents(&cache, user.id, ws, "version").await.unwrap();
+            assert_eq!(hits.len(), 1);
+
+            // Offline: a new page with text and an image, a rename, and an edit of "Shared".
+            let txn = cache.begin().await.unwrap();
+            let page = document_service::create_document(&txn, user.id, ws, "Made offline", None).await.unwrap();
+            let args = json!({ "workspaceId": ws, "title": "Made offline", "parentId": null, "id": page.id });
+            space.queue(&txn, Some(page.id), "create_document", args).await.unwrap();
+            let photo = attachment_service::create_attachment(&txn, user.id, ws, "p.png", "image/png", vec![1, 2, 3])
+                .await
+                .unwrap();
+            space.queue(&txn, None, "upload_attachment", json!({ "id": photo.id })).await.unwrap();
+            let image = BlockInput {
+                id: None,
+                block_type: "image".into(),
+                content: json!({ "type": "image", "props": { "url": format!("notetaker-file:{}", photo.id) } }),
+            };
+            let blocks = vec![para("written offline"), image];
+            let args = json!({ "documentId": page.id, "blocks": blocks });
+            block_service::save_document_blocks(&txn, user.id, page.id, blocks).await.unwrap();
+            space.queue(&txn, Some(page.id), "save_document_blocks", args).await.unwrap();
+            document_service::update_document_title(&txn, user.id, other.id, "Other renamed").await.unwrap();
+            let args = json!({ "id": other.id, "title": "Other renamed" });
+            space.queue(&txn, Some(other.id), "update_document_title", args).await.unwrap();
+            for text in ["mine, draft", "mine, final"] {
+                // Two autosaves: the second replaces the first in the outbox.
+                let args = json!({ "documentId": shared.id, "blocks": [para(text)] });
+                block_service::save_document_blocks(&txn, user.id, shared.id, vec![para(text)]).await.unwrap();
+                space.queue(&txn, Some(shared.id), "save_document_blocks", args).await.unwrap();
+            }
+            txn.commit().await.unwrap();
+            assert_eq!(sync::pending(&cache).await.unwrap(), 5);
+
+            // No server: nothing is lost, the space reports offline.
+            let unreachable = RemoteClient::new("http://127.0.0.1:9", "token".into()).unwrap();
+            let status = sync::sync_with(&handle, &cache, Ok(unreachable)).await;
+            assert_eq!(status.state, "offline");
+            assert_eq!(status.pending, 5);
+
+            // The outbox survives a restart.
+            cache.close().await.unwrap();
+            let cache = db::connect(&config).await.unwrap();
+            assert_eq!(sync::pending(&cache).await.unwrap(), 5);
+
+            // Meanwhile another device changed "Shared".
+            server
+                .call::<Value>("save_document_blocks", json!({ "documentId": shared.id, "blocks": [para("theirs")] }))
+                .await
+                .unwrap();
+
+            // Back online.
+            let status = sync::sync_with(&handle, &cache, Ok(server.clone())).await;
+            assert_eq!((status.state, status.pending, status.message.clone()), ("synced", 0, None));
+
+            let on_server: Vec<DocumentResponse> = server.call("list_documents", json!({ "workspaceId": ws })).await.unwrap();
+            let titles: Vec<&str> = on_server.iter().map(|d| d.title.as_str()).collect();
+            assert!(titles.contains(&"Made offline") && titles.contains(&"Other renamed"), "{titles:?}");
+            let made = on_server.iter().find(|d| d.title == "Made offline").unwrap();
+            assert_eq!(made.id, page.id, "pages made offline keep their ID");
+            let copy = on_server.iter().find(|d| d.title.starts_with("Shared (conflicted copy ")).expect("a conflicted copy");
+            let blocks_of = |id: Uuid| {
+                let server = server.clone();
+                async move {
+                    server.call::<Vec<BlockResponse>>("get_document_blocks", json!({ "documentId": id })).await.unwrap()
+                }
+            };
+            assert_eq!(text_of(&blocks_of(shared.id).await), "theirs", "the server's version is kept");
+            assert_eq!(text_of(&blocks_of(copy.id).await), "mine, final", "this device's version is the copy");
+            let made_blocks = blocks_of(page.id).await;
+            assert_eq!(made_blocks[1].content["props"]["url"], format!("notetaker-file:{}", photo.id));
+            let (_, _, data) = server.download(photo.id).await.unwrap();
+            assert_eq!(data, vec![1, 2, 3], "files made offline keep their ID");
+
+            // The copy now matches the server, conflict copy included.
+            let local_shared = block_service::get_document_blocks(&cache, user.id, shared.id).await.unwrap();
+            assert_eq!(text_of(&local_shared.into_iter().map(Into::into).collect::<Vec<_>>()), "theirs");
+            let local = document_service::list_documents(&cache, user.id, ws).await.unwrap();
+            assert_eq!(local.len(), 4);
+
+            // A quiet sync changes nothing (no churn in the window).
+            let status = sync::sync_with(&handle, &cache, Ok(server.clone())).await;
+            assert!(status.changed_documents.is_empty(), "{:?}", status.changed_documents);
+
+            // A page deleted for good on the server goes from the copy too.
+            server.call::<Vec<Uuid>>("archive_document", json!({ "id": other.id })).await.unwrap();
+            server.call::<Vec<Uuid>>("delete_document_permanently", json!({ "id": other.id })).await.unwrap();
+            let status = sync::sync_with(&handle, &cache, Ok(server.clone())).await;
+            assert!(status.changed_documents.contains(&other.id));
+            assert!(document_service::get_owned_document(&cache, user.id, other.id).await.is_err());
+
+            // A server file is kept in the copy the first time it's shown.
+            let uploaded = server.upload(ws, "s.txt", "text/plain", b"hi".to_vec()).await.unwrap();
+            let kept = sync::fetch_file_with(&handle, &cache, user.id, uploaded.id, &server).await.unwrap();
+            assert_eq!((kept.file_name.as_str(), kept.data.as_slice()), ("s.txt", b"hi".as_slice()));
+            assert!(attachment_service::get_attachment(&cache, user.id, uploaded.id).await.is_ok());
         });
     }
 }

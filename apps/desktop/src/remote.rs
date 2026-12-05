@@ -46,7 +46,7 @@ fn http() -> AppResult<reqwest::Client> {
 }
 
 fn unreachable(base: &str, e: reqwest::Error) -> AppError {
-    AppError::Invalid(format!("Can't reach {base}: {e}"))
+    AppError::Unreachable(format!("Can't reach {base}: {e}"))
 }
 
 #[derive(Deserialize)]
@@ -61,6 +61,10 @@ async fn server_error(response: reqwest::Response) -> AppError {
     match response.json::<ErrorBody>().await {
         Ok(body) if body.kind == "unauthenticated" => AppError::Unauthenticated,
         Ok(body) if body.kind == "invalidCredentials" => AppError::InvalidCredentials,
+        Ok(body) if body.kind == "conflict" => AppError::Conflict(body.message),
+        Ok(body) if body.kind == "notFound" => AppError::NotFound("Item"),
+        // The server failed (not the request): worth trying again later.
+        Ok(body) if status.is_server_error() => AppError::Internal(body.message),
         Ok(body) => AppError::Invalid(body.message),
         Err(_) => AppError::Invalid(format!("The server answered {status}. Is this a Note Taker server?")),
     }
@@ -168,11 +172,26 @@ impl RemoteClient {
         mime_type: &str,
         data: Vec<u8>,
     ) -> AppResult<AttachmentResponse> {
-        let url = format!(
+        self.upload_with_id(workspace_id, None, file_name, mime_type, data).await
+    }
+
+    /// `upload` with the file's ID chosen here (files added offline).
+    pub async fn upload_with_id(
+        &self,
+        workspace_id: uuid::Uuid,
+        id: Option<uuid::Uuid>,
+        file_name: &str,
+        mime_type: &str,
+        data: Vec<u8>,
+    ) -> AppResult<AttachmentResponse> {
+        let mut url = format!(
             "{}/api/files?workspaceId={workspace_id}&name={}",
             self.base,
             attachment_service::percent_encode(file_name)
         );
+        if let Some(id) = id {
+            url.push_str(&format!("&id={id}"));
+        }
         let response = self
             .http
             .post(url)
@@ -367,7 +386,10 @@ pub async fn copy_to_remote<C: sea_orm::ConnectionTrait>(
                 })
                 .collect();
             client
-                .call::<()>("save_document_blocks", json!({ "documentId": new_ids[&page.id.to_string()], "blocks": input }))
+                .call::<serde_json::Value>(
+                    "save_document_blocks",
+                    json!({ "documentId": new_ids[&page.id.to_string()], "blocks": input }),
+                )
                 .await?;
         }
 

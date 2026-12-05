@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
-import type { Doc, Space } from "../api";
+import type { Doc, Space, SyncStatus } from "../api";
 import { setThemeChoice, useThemeChoice, type ThemeChoice } from "../hooks";
 
 const NEXT_THEME: Record<ThemeChoice, ThemeChoice> = { system: "light", light: "dark", dark: "system" };
@@ -30,6 +30,9 @@ export interface SpaceMenu {
 
 interface SidebarProps {
   spaceMenu: SpaceMenu;
+  /** Remote spaces (desktop): sync state, shown above Trash. */
+  syncStatus?: SyncStatus | null;
+  onSyncNow?: () => void;
   docs: Doc[];
   selectedId: string | null;
   onSelect: (id: string) => void;
@@ -54,6 +57,8 @@ export function Sidebar({
   onMove,
   onOpenTrash,
   onOpenSearch,
+  syncStatus,
+  onSyncNow,
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [dragId, setDragId] = useState<string | null>(null);
@@ -243,11 +248,39 @@ export function Sidebar({
         </button>
       )}
       <div className="sidebar-footer">
+        {syncStatus && <SyncLine status={syncStatus} onSyncNow={onSyncNow} />}
         <button className="new-page-button" onClick={onOpenTrash}>
           <TrashIcon /> Trash
         </button>
       </div>
     </nav>
+  );
+}
+
+const time = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null;
+
+/** "Synced 21:05", "Offline · 3 changes waiting", …; click to sync now. */
+function SyncLine({ status, onSyncNow }: { status: SyncStatus; onSyncNow?: () => void }) {
+  const last = time(status.lastSynced);
+  const waiting = status.pending ? ` · ${status.pending} change${status.pending === 1 ? "" : "s"} waiting` : "";
+  const text = {
+    syncing: "Syncing…",
+    synced: last ? `Synced ${last}` : "Synced",
+    offline: `Offline${last ? `, last synced ${last}` : ""}`,
+    signedOut: "Signed out: open Space settings to sign in",
+    error: "Sync problem",
+  }[status.state];
+  return (
+    <button
+      className={`sync-line ${status.state}`}
+      onClick={onSyncNow}
+      title={`${status.message ?? "Notes are kept on this computer and synced with the server."} Click to sync now.`}
+    >
+      <span className="sync-dot" aria-hidden="true" />
+      {text}
+      {waiting}
+    </button>
   );
 }
 

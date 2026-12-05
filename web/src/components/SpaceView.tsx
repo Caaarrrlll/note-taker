@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { errorMessage, spaceApi, type Doc, type Space, type Workspace } from "../api";
+import { errorMessage, IS_WEB, spaceApi, syncApi, type Doc, type Space, type SyncStatus, type Workspace } from "../api";
 import { NARROW_QUERY, storage, useMediaQuery } from "../hooks";
+import { hasUnsavedEdits } from "../pendingSaves";
 import { PagesContext, type PagesContextValue } from "../pagesContext";
 import { ExportDialog } from "./ExportDialog";
 import { ImportDialog } from "./ImportDialog";
@@ -83,6 +84,39 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
 
   // A failed first load (e.g. the database server is unreachable) shows Retry.
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Remote spaces (desktop): the copy syncs in the background. After a sync
+  // that changed pages, reload the page list, and the open page unless it
+  // has edits not saved yet.
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
+  const [pageReload, setPageReload] = useState(0);
+  const selectedRef = useRef(selectedId);
+  selectedRef.current = selectedId;
+  const isRemote = !IS_WEB && Boolean(space.remote);
+  useEffect(() => {
+    if (!isRemote || !workspace) return;
+    let stop: (() => void) | undefined;
+    let active = true;
+    void syncApi.status(space.id).then((s) => active && s && setSyncStatus(s));
+    void syncApi
+      .listen(async (s) => {
+        if (s.spaceId !== space.id || !active) return;
+        setSyncStatus(s);
+        if (!s.changedDocuments.length) return;
+        try {
+          setDocs(await api.listDocuments(workspace.id));
+          const open = selectedRef.current;
+          if (open && s.changedDocuments.includes(open) && !hasUnsavedEdits()) setPageReload((n) => n + 1);
+        } catch (e) {
+          setError(errorMessage(e));
+        }
+      })
+      .then((unlisten) => (active ? (stop = unlisten) : unlisten()));
+    return () => {
+      active = false;
+      stop?.();
+    };
+  }, [api, isRemote, space.id, workspace]);
   const [signedOut, setSignedOut] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
@@ -220,6 +254,8 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
           onMove={movePage}
           onOpenTrash={() => setTrashOpen(true)}
           onOpenSearch={() => setSearchOpen(true)}
+          syncStatus={syncStatus}
+          onSyncNow={() => void syncApi.syncNow(space.id)}
         />
         {narrow && sidebarShown && <div className="sidebar-backdrop" onClick={() => setNarrowOpen(false)} />}
         <main className="main">
@@ -257,7 +293,7 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
               </button>
             </div>
           ) : selected ? (
-            <PageView key={selected.id} doc={selected} onTitleChange={setTitle} onError={reportError} />
+            <PageView key={`${selected.id}:${pageReload}`} doc={selected} onTitleChange={setTitle} onError={reportError} />
           ) : (
             <div className="empty-state">
               <p>No pages yet.</p>

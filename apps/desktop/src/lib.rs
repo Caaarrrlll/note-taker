@@ -1,9 +1,12 @@
 mod commands;
 mod files;
+mod sync;
 mod remote;
 mod spaces;
 
-use tauri::Manager;
+use std::sync::Arc;
+
+use tauri::{Emitter, Manager};
 
 use note_core::db;
 use crate::spaces::Spaces;
@@ -79,6 +82,8 @@ pub fn run() {
             commands::create_remote_space,
             commands::update_remote_space,
             commands::move_space_to_remote,
+            commands::get_sync_status,
+            commands::sync_now,
             is_portable,
             files::upload_attachment,
             files::save_export,
@@ -118,6 +123,10 @@ pub fn run() {
 
             let spaces = Spaces::load(config_dir.join("spaces.json"), data_dir, first_space_override)?;
             eprintln!("{} space(s) in {}", spaces.list().len(), config_dir.join("spaces.json").display());
+            let window_events = app.handle().clone();
+            spaces.on_sync_status(Arc::new(move |status| {
+                let _ = window_events.emit(sync::EVENT, status);
+            }));
             app.manage(spaces);
             Ok(())
         })

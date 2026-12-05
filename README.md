@@ -14,6 +14,7 @@ A block-based notes app in the style of Notion, for the desktop and the browser.
 - **Images and files:** paste, drop or upload them into a page. They're stored with your notes.
 - **Markdown export:** save a whole space as Markdown files in a zip, with subpages in folders, working links, and images, files and drawings alongside. Import it back (or into Obsidian) any time.
 - **Obsidian import:** pick a vault folder. Notes and folders become pages, `[[links]]` between notes keep working, and the images and files your notes use come along.
+- **Works offline:** a space on your Note Taker server is also kept on the computer. Without a network you keep reading and writing; changes go to the server when it's back. If a page was changed in both places, both versions are kept.
 - **Spaces:** separate sets of notes, such as Work, Personal and School. Each has its own storage, and `Ctrl+1`–`Ctrl+9` switch between them.
 - **Autosave:** every change saves on its own, and pending saves finish before the window closes.
 - **Tablet and phone:** save the web app to the Home Screen on an iPad or iPhone and it opens full screen with its own icon. `Ctrl+\` hides the sidebar; on narrow screens it slides over the page.

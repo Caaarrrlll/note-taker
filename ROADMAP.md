@@ -140,7 +140,7 @@ Move all data from one backend to another, for example from a local SQLite file 
 
 A level above pages: separate **spaces** such as Work, Personal and School, each with its own page tree, trash and **storage setting**. Example: Work stays in a local SQLite file on this machine, while Personal lives on a server database (Postgres/MariaDB on Unraid) so it is available from other machines.
 
-"Sync" here means the space *lives on the server*: its notes are stored there, not in a local copy. A server space uses **remote mode** (D8, D11): the app talks HTTPS to a self-hosted `note-server` (Phase 7), never to the database itself. An unreachable server makes that space unavailable until it is back (see "Offline with sync" below).
+"Sync" here means the space *lives on the server*. A server space uses **remote mode** (D8, D11): the app talks HTTPS to a self-hosted `note-server` (Phase 7), never to the database itself. Since v0.13.0 the desktop app also keeps a copy of each remote space and works on that copy, so the space stays usable without a network (see "Offline with sync" below).
 
 **Storage is chosen per space, independently.** Any mix is allowed: space X on the server, space Z local only, and each space can be switched later (see "Moving a space between storages"). A local-only space never contacts the server, not even for metadata, and the space list itself (`spaces.json`) stays on the device.
 
@@ -210,13 +210,17 @@ Goal: notes stay unreadable to anyone who gets at the database itself (a copied 
 
 Goal: with no network (or the server unreachable), a remote space still shows the notes as of the last sync and can be edited; everything changed meanwhile is sent to the server once it is reachable again.
 
-- [ ] Local cache per remote space: a SQLite file in the app data folder holding the last synced copy of the workspace (pages, blocks, trash), refreshed while online.
-- [ ] Reads fall back to the cache when the server can't be reached; the UI shows "Offline, last synced <time>".
-- [ ] Edits while offline go to the cache plus an outbox (ordered list of commands: create/rename/move/trash pages, save blocks). Survives app restarts.
-- [ ] On reconnect: replay the outbox against the server in order, then refresh the cache from the server.
-- [ ] Conflicts (the page also changed on the server since the last sync): detect via `updated_at`/a version per page; keep both (save the offline version as a conflicted copy page) rather than silently overwriting either side.
-- [ ] Server support: a "changes since <timestamp>" endpoint so refreshes don't download the whole workspace every time.
-- [ ] Tests: offline edit then reconnect, conflict produces a copy, outbox survives restart, trash/restore while offline.
+Done in v0.13.0, **local-first** (decided 2026-12-05): the app always reads and writes the device's copy, and a background sync talks to the server (`apps/desktop/src/sync.rs`).
+
+- [x] Local copy per remote space: `remote-<space id>.db` in the app data folder, the same schema as any space (pages, blocks, trash, search index), with the server's IDs. Made by a full sync the first time the space is opened (that needs the server), then kept in sync.
+- [x] All commands of a remote space read and write the copy, online or not. The sidebar shows "Synced 21:05", "Offline, last synced …" or "Signed out", and how many changes are waiting; clicking it syncs now.
+- [x] Every change is also written to an outbox (`sync_outbox`, in the same transaction): the server command and its arguments. Consecutive autosaves of a page replace each other. It's in the SQLite file, so it survives restarts; a remote space with changes waiting can't be removed.
+- [x] Sync: about 1.5 s after a change and every 30 s. It sends the outbox in order, then pulls the server's changes into the copy. Pages created offline keep their IDs on the server (`create_document` and file uploads accept a client-chosen ID), so links between them keep working. Pages with changes still waiting are left alone by the pull.
+- [x] Conflicts: a page save carries the page's `updated_at` as last seen from the server; if it changed there since, the server refuses (`409 conflict`), and this device's version becomes a new page "<title> (conflicted copy <time>)" next to it, while the pull brings the server's version. A save of a page deleted on the server becomes such a copy too. Nothing is overwritten silently. Not covered: two devices editing the same page *at the same moment while both online* (as before: the last save wins).
+- [x] Server support: `sync_changes` (pages changed since a time, with their blocks, plus every page ID so deletions are noticed); each sync re-reads two minutes of overlap.
+- [x] Files: kept in the copy the first time they're shown, so pages you've looked at show their images offline; files added offline are uploaded with the same ID.
+- [x] Tests: `remote_copy_syncs_offline_changes_and_keeps_conflicts` (desktop, against a real note-server: first pull, offline edits and a new page with an image, unreachable server, outbox after a restart, conflict copy, deletions, file caching, no churn on a quiet sync); core test for client IDs, checked saves and `changes_since` on every backend.
+- [ ] Check by hand in the desktop app: unplug the network, edit, reconnect.
 
 ## Phase 7: Self-hosted web app (container)
 

@@ -1149,3 +1149,45 @@ button:disabled {
 .drawing-canvas.erasing {
   cursor: cell;
 }
+
+/* ------------------------------------------------------------------- sync */
+
+.sync-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sync-line:hover {
+  background: var(--hover);
+}
+
+.sync-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #2f9e72;
+}
+
+.sync-line.syncing .sync-dot {
+  background: #2e7bd6;
+}
+
+.sync-line.offline .sync-dot,
+.sync-line.signedOut .sync-dot {
+  background: #d9a23a;
+}
+
+.sync-line.error .sync-dot {
+  background: var(--danger);
+}
