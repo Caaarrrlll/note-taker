@@ -20,6 +20,8 @@ export interface SpaceMenu {
   onPassword?: () => void;
   /** Import an Obsidian vault into this space. */
   onImport?: () => void;
+  /** Export this space as Markdown files. */
+  onExport?: () => void;
   /** Desktop only: look for a new version now. */
   onCheckForUpdates?: () => void;
   /** Web only: the signed-in account and sign-out. */
@@ -321,6 +323,11 @@ function SpaceSwitcher({ menu }: { menu: SpaceMenu }) {
               <ImportIcon /> Import from Obsidian…
             </button>
           )}
+          {menu.onExport && (
+            <button role="menuitem" className="space-menu-item" onClick={() => choose(menu.onExport!)}>
+              <ExportIcon /> Export as Markdown…
+            </button>
+          )}
           {menu.onCheckForUpdates && (
             <button role="menuitem" className="space-menu-item" onClick={() => choose(menu.onCheckForUpdates!)}>
               <DownloadIcon /> Check for updates…
@@ -419,6 +426,14 @@ function ThemeIcon() {
     <svg {...iconProps} aria-hidden="true">
       <circle cx="8" cy="8" r="5.5" />
       <path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+function ExportIcon() {
+  return (
+    <svg {...iconProps} aria-hidden="true">
+      <path d="M8 10.5v-8M4.5 6L8 2.5 11.5 6M3 13.5h10" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

@@ -170,3 +170,28 @@ describe("embedded files", () => {
     ]);
   });
 });
+
+describe("Markdown links to notes", () => {
+  const resolve = makeResolver([
+    { path: "Home.md", id: "h", aliases: [] },
+    { path: "Home/My child.md", id: "c", aliases: [] },
+    { path: "Other.md", id: "o", aliases: [] },
+  ]);
+
+  it("become page links, relative to the note", () => {
+    const { markdown } = convertNote(
+      "See [child](Home/My%20child.md) and [back](../Other.md), [web](https://example.org/a.md), [gone](Nope.md)",
+      resolve,
+      undefined,
+      "Home/My child.md",
+    );
+    expect(markdown).toBe(
+      `See [child](${PAGE_LINK_SCHEME}c) and [back](${PAGE_LINK_SCHEME}o), [web](https://example.org/a.md), [gone](Nope.md)`,
+    );
+  });
+
+  it("alone on a line become page blocks", () => {
+    const { markdown } = convertNote("Intro\n[My child](<Home/My child.md>)\n[web](https://example.org/x.md)", resolve, undefined, "Home.md");
+    expect(markdown.split("\n").filter(Boolean)).toEqual(["Intro", `${PAGE_BLOCK_MARKER}c`, "[web](https://example.org/x.md)"]);
+  });
+});

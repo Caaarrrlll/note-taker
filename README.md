@@ -12,6 +12,7 @@ A block-based notes app in the style of Notion, for the desktop and the browser.
 - **Trash:** deleted pages can be restored, or removed for good.
 - **Drawing:** `/drawing` adds a canvas for handwriting and sketches, with pen pressure (Apple Pencil, Windows pens), an eraser, colours and undo.
 - **Images and files:** paste, drop or upload them into a page. They're stored with your notes.
+- **Markdown export:** save a whole space as Markdown files in a zip, with subpages in folders, working links, and images, files and drawings alongside. Import it back (or into Obsidian) any time.
 - **Obsidian import:** pick a vault folder. Notes and folders become pages, `[[links]]` between notes keep working, and the images and files your notes use come along.
 - **Spaces:** separate sets of notes, such as Work, Personal and School. Each has its own storage, and `Ctrl+1`–`Ctrl+9` switch between them.
 - **Autosave:** every change saves on its own, and pending saves finish before the window closes.

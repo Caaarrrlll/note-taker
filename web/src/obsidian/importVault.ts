@@ -169,7 +169,11 @@ export async function importVault(
         }
       }
     }
-    node.children.forEach((child) => blocks.push(pageBlock(ids.get(child)!)));
+    // Subpages the note doesn't already show as a page block go at the end.
+    const shown = new Set(blocks.map((b) => (b.content as { props?: { pageId?: string } }).props?.pageId));
+    node.children.forEach((child) => {
+      if (!shown.has(ids.get(child))) blocks.push(pageBlock(ids.get(child)!));
+    });
     if (blocks.length) await api.saveDocumentBlocks(ids.get(node)!, blocks);
   }
   if (containerId) await api.saveDocumentBlocks(containerId, roots.map((n) => pageBlock(ids.get(n)!)));

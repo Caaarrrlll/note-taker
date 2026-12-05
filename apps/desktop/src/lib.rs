@@ -81,6 +81,7 @@ pub fn run() {
             commands::move_space_to_remote,
             is_portable,
             files::upload_attachment,
+            files::save_export,
             commands::get_current_user,
             commands::list_workspaces,
             commands::create_workspace,

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { errorMessage, spaceApi, type Doc, type Space, type Workspace } from "../api";
 import { NARROW_QUERY, storage, useMediaQuery } from "../hooks";
 import { PagesContext, type PagesContextValue } from "../pagesContext";
+import { ExportDialog } from "./ExportDialog";
 import { ImportDialog } from "./ImportDialog";
 import { SearchDialog } from "./SearchDialog";
 import { Sidebar, SidebarIcon, type SpaceMenu } from "./Sidebar";
@@ -31,6 +32,7 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
   const [error, setError] = useState<string | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
 
   // Wide screens: the sidebar sits beside the page and can be hidden (saved
@@ -205,7 +207,11 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
     <PagesContext.Provider value={pagesContext}>
       <div className={`app${sidebarShown ? "" : " sidebar-hidden"}${narrow ? " narrow" : ""}`}>
         <Sidebar
-          spaceMenu={workspace ? { ...spaceMenu, onImport: () => setImportOpen(true) } : spaceMenu}
+          spaceMenu={
+            workspace
+              ? { ...spaceMenu, onImport: () => setImportOpen(true), onExport: () => setExportOpen(true) }
+              : spaceMenu
+          }
           docs={docs}
           selectedId={selectedId}
           onSelect={setSelectedId}
@@ -276,6 +282,9 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
             }}
             onClose={() => setImportOpen(false)}
           />
+        )}
+        {exportOpen && workspace && (
+          <ExportDialog api={api} spaceName={space.name} docs={docs} onClose={() => setExportOpen(false)} />
         )}
         {searchOpen && workspace && (
           <SearchDialog
