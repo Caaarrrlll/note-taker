@@ -2,9 +2,9 @@ use serde_json::json;
 use tauri::State;
 use uuid::Uuid;
 
-use note_core::api::DocumentResponse;
+use note_core::api::{DocumentResponse, SearchResultResponse};
 use note_core::error::AppResult;
-use note_core::services::document_service;
+use note_core::services::{document_service, search_service};
 use crate::spaces::Spaces;
 
 
@@ -92,6 +92,25 @@ pub async fn move_document(
     }
     let space = spaces.open(&space_id).await?;
     Ok(document_service::move_document(&space.db, space.user_id, id, parent_id, position).await?.into())
+}
+
+/// Pages whose title or text contains every word of `query` (best first).
+#[tauri::command]
+pub async fn search_documents(
+    spaces: State<'_, Spaces>,
+    space_id: String,
+    workspace_id: Uuid,
+    query: String,
+) -> AppResult<Vec<SearchResultResponse>> {
+    if let Some(remote) = spaces.remote(&space_id)? {
+        return remote
+            .client
+            .call("search_documents", json!({ "workspaceId": workspace_id, "query": query }))
+            .await;
+    }
+    let space = spaces.open(&space_id).await?;
+    let hits = search_service::search_documents(&space.db, space.user_id, workspace_id, &query).await?;
+    Ok(hits.into_iter().map(Into::into).collect())
 }
 
 /// Pages in the trash (archived), most recently deleted first.

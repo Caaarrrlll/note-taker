@@ -8,6 +8,7 @@ mod m20261122_000005_create_sessions;
 mod m20261202_000006_create_device_tokens;
 mod m20261204_000007_add_document_sort_order;
 mod m20261205_000008_create_attachments;
+mod m20261205_000009_create_search_index;
 
 pub struct Migrator;
 
@@ -23,6 +24,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261202_000006_create_device_tokens::Migration),
             Box::new(m20261204_000007_add_document_sort_order::Migration),
             Box::new(m20261205_000008_create_attachments::Migration),
+            Box::new(m20261205_000009_create_search_index::Migration),
         ]
     }
 }

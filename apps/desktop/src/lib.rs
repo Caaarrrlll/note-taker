@@ -90,6 +90,7 @@ pub fn run() {
             commands::update_document_title,
             commands::archive_document,
             commands::move_document,
+            commands::search_documents,
             commands::list_archived_documents,
             commands::restore_document,
             commands::delete_document_permanently,

@@ -183,6 +183,10 @@ async fn notes_round_trip_through_the_command_api() {
     let list = call(&app, "/api/list_documents", Some(json!({ "workspaceId": workspace_id })), Some(&t)).await;
     assert_eq!(list.body.as_array().unwrap().len(), 1);
 
+    let found = call(&app, "/api/search_documents", Some(json!({ "workspaceId": workspace_id, "query": "HELLO" })), Some(&t)).await;
+    assert_eq!(found.body[0]["document"]["id"], doc_id);
+    assert_eq!(found.body[0]["snippet"], "hello");
+
     let missing = call(&app, "/api/no_such_command", Some(json!({})), Some(&t)).await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
     let bad = call(&app, "/api/get_document", Some(json!({ "id": "not-a-uuid" })), Some(&t)).await;

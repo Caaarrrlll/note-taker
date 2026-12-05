@@ -97,7 +97,9 @@ pub async fn update_document_title<C: ConnectionTrait>(
 ) -> AppResult<documents::Model> {
     let mut active: documents::ActiveModel = get_owned_document(db, user_id, id).await?.into();
     active.title = Set(normalize_title(title)?);
-    Ok(active.update(db).await?)
+    let doc = active.update(db).await?;
+    super::search_service::index_title(db, doc.id, &doc.title).await?;
+    Ok(doc)
 }
 
 /// IDs of all descendants of `id` (children, grandchildren, ...).

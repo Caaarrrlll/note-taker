@@ -122,7 +122,7 @@ Move all data from one backend to another, for example from a local SQLite file 
 
 ## Phase 5: Quality of life
 
-- [ ] Full-text search. Needs a separate implementation per backend: Postgres `tsvector`, SQLite FTS5, MySQL `FULLTEXT`.
+- [x] Full-text search (v0.9.0): `Ctrl+K` (or Search in the sidebar) finds pages by title and text, with the page's place in the tree and a snippet with the words highlighted. Kept simple instead of one engine per backend: each page's title and plain text are stored lowercased in `search_index` (migration 9), and a search is a case-insensitive substring match (`LIKE '%word%'`, every word required) that runs the same on SQLite, PostgreSQL and MariaDB/MySQL. Partial words match; no stemming. Title matches rank first, then the most recently changed. Rows are written on save and rename, and a search indexes pages that have none yet (older databases, copies). Fine at notes scale (the 180-page test vault answers in a few ms); revisit with FTS5/`tsvector`/`FULLTEXT` only if it gets slow
 - [x] Drag and drop for blocks and pages _(blocks: BlockNote's drag handle; pages: sidebar. The desktop window has Tauri's file-drop handler off (`dragDropEnabled: false`), which on Windows otherwise blocks drag and drop inside the page)_
 - [x] Trash panel: restore, or delete forever (two-step). The sidebar trash icon moves a page to the trash in one click.
 - [ ] Keyboard shortcuts

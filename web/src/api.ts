@@ -76,6 +76,12 @@ export interface Attachment {
   url: string;
 }
 
+/** A page found by search, with a bit of its text around the first match. */
+export interface SearchResult {
+  document: Doc;
+  snippet: string;
+}
+
 /** How blocks refer to an uploaded file. */
 export const FILE_URL_SCHEME = "notetaker-file:";
 
@@ -215,6 +221,9 @@ export function spaceApi(spaceId: string) {
     createWorkspace: (name: string) => call<Workspace>("create_workspace", { name }),
 
     listDocuments: (workspaceId: string) => call<Doc[]>("list_documents", { workspaceId }),
+    /** Pages (not in the trash) whose title or text contains every word of `query`; best first, at most 30. */
+    searchDocuments: (workspaceId: string, query: string) =>
+      call<SearchResult[]>("search_documents", { workspaceId, query }),
     getDocument: (id: string) => call<Doc>("get_document", { id }),
     createDocument: (workspaceId: string, title: string, parentId: string | null) =>
       call<Doc>("create_document", { workspaceId, title, parentId }),

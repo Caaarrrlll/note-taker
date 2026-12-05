@@ -4,6 +4,7 @@ import { errorMessage, spaceApi, type Doc, type Space, type Workspace } from "..
 import { storage } from "../hooks";
 import { PagesContext, type PagesContextValue } from "../pagesContext";
 import { ImportDialog } from "./ImportDialog";
+import { SearchDialog } from "./SearchDialog";
 import { Sidebar, type SpaceMenu } from "./Sidebar";
 import { PageView } from "./PageView";
 import { Trash } from "./Trash";
@@ -29,6 +30,20 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
   const [error, setError] = useState<string | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  // Ctrl+K (Cmd+K on Apple keyboards) opens search, also from inside the editor.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        e.stopPropagation();
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
 
   const reportError = useCallback((e: unknown) => setError(errorMessage(e)), []);
 
@@ -166,6 +181,7 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
           onArchive={archivePage}
           onMove={movePage}
           onOpenTrash={() => setTrashOpen(true)}
+          onOpenSearch={() => setSearchOpen(true)}
         />
         <main className="main">
           {error && (
@@ -215,6 +231,15 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
               }
             }}
             onClose={() => setImportOpen(false)}
+          />
+        )}
+        {searchOpen && workspace && (
+          <SearchDialog
+            api={api}
+            workspaceId={workspace.id}
+            docs={docs}
+            onOpen={setSelectedId}
+            onClose={() => setSearchOpen(false)}
           />
         )}
         {trashOpen && workspace && (

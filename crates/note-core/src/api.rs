@@ -81,6 +81,20 @@ impl From<documents::Model> for DocumentResponse {
     }
 }
 
+/// A page found by search, with a bit of its text around the first match.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResultResponse {
+    pub document: DocumentResponse,
+    pub snippet: String,
+}
+
+impl From<crate::services::search_service::SearchHit> for SearchResultResponse {
+    fn from(hit: crate::services::search_service::SearchHit) -> Self {
+        Self { document: hit.document.into(), snippet: hit.snippet }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockResponse {

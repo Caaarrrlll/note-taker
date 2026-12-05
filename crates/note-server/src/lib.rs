@@ -33,10 +33,14 @@ use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 use uuid::Uuid;
 
-use note_core::api::{AttachmentResponse, BlockResponse, DeviceResponse, DocumentResponse, UserResponse, WorkspaceResponse};
+use note_core::api::{
+    AttachmentResponse, BlockResponse, DeviceResponse, DocumentResponse, SearchResultResponse, UserResponse, WorkspaceResponse,
+};
 use note_core::error::{AppError, AppResult};
 use note_core::services::block_service::{self, BlockInput};
-use note_core::services::{attachment_service, auth_service, document_service, session_service, workspace_service};
+use note_core::services::{
+    attachment_service, auth_service, document_service, search_service, session_service, workspace_service,
+};
 
 pub const SESSION_COOKIE: &str = "note_session";
 pub const CSRF_HEADER: &str = "x-requested-with";
@@ -486,6 +490,13 @@ struct WorkspaceArg {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct SearchArgs {
+    workspace_id: Uuid,
+    query: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct NameArg {
     name: String,
 }
@@ -579,6 +590,11 @@ async fn dispatch(db: &DatabaseConnection, user: Uuid, command: &str, a: Value) 
         "move_document" => {
             let MoveArgs { id, parent_id, position } = args(a)?;
             to_json(DocumentResponse::from(docs::move_document(db, user, id, parent_id, position).await?))
+        }
+        "search_documents" => {
+            let SearchArgs { workspace_id, query } = args(a)?;
+            let hits = search_service::search_documents(db, user, workspace_id, &query).await?;
+            to_json(map_all::<_, SearchResultResponse>(hits))
         }
         "list_archived_documents" => {
             let WorkspaceArg { workspace_id } = args(a)?;
