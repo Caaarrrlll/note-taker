@@ -1,7 +1,7 @@
 {
   "name": "note-taker",
   "private": true,
-  "version": "0.10.0",
+  "version": "0.11.0",
   "type": "module",
   "scripts": {
     "dev": "vite web",
@@ -32,6 +32,7 @@
     "@tauri-apps/plugin-dialog": "2.7.3",
     "@tauri-apps/plugin-process": "2.4.0",
     "@tauri-apps/plugin-updater": "2.14.1",
+    "perfect-freehand": "^1.2.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

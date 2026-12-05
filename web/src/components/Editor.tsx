@@ -9,6 +9,7 @@ import {
 import { BlockNoteView } from "@blocknote/mantine";
 
 import { isValidLink, linkedPageId, PageIcon, schema, type AppPartialBlock } from "../editorSchema";
+import { PenIcon } from "./DrawingBlock";
 import { useColorScheme } from "../hooks";
 import { usePages } from "../pagesContext";
 import { registerFlusher, trackSave } from "../pendingSaves";
@@ -162,7 +163,8 @@ function LoadedEditor({ documentId, initialContent, onError, onStatus }: LoadedE
     timer.current = window.setTimeout(save, SAVE_DELAY_MS);
   };
 
-  // "/" menu: BlockNote's defaults plus "Page" (create a nested page and link to it).
+  // "/" menu: BlockNote's defaults plus "Page" (create a nested page and link to
+  // it) and "Drawing" (handwriting and sketches).
   const getSlashMenuItems = async (query: string) => {
     const pageItem: DefaultReactSuggestionItem = {
       title: "Page",
@@ -178,14 +180,22 @@ function LoadedEditor({ documentId, initialContent, onError, onStatus }: LoadedE
         pages.openPage(doc.id);
       },
     };
+    const drawingItem: DefaultReactSuggestionItem = {
+      title: "Drawing",
+      subtext: "Write or sketch with a pen, mouse or finger",
+      aliases: ["drawing", "draw", "sketch", "pen", "pencil", "ink", "handwriting"],
+      group: "Basic blocks",
+      icon: <PenIcon />,
+      onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "drawing" }),
+    };
 
     const items = getDefaultReactSlashMenuItems(editor);
-    // Keep groups contiguous: put "Page" at the end of the "Basic blocks" group.
+    // Keep groups contiguous: put ours at the end of the "Basic blocks" group.
     let lastBasic = -1;
     items.forEach((item, i) => {
       if (item.group === "Basic blocks") lastBasic = i;
     });
-    items.splice(lastBasic >= 0 ? lastBasic + 1 : items.length, 0, pageItem);
+    items.splice(lastBasic >= 0 ? lastBasic + 1 : items.length, 0, pageItem, drawingItem);
     return filterSuggestionItems(items, query);
   };
 

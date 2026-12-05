@@ -1,6 +1,7 @@
 import { BlockNoteSchema, defaultBlockSpecs } from "@blocknote/core";
 import { createReactBlockSpec } from "@blocknote/react";
 
+import { createDrawingBlock } from "./components/DrawingBlock";
 import { PAGE_LINK_SCHEME } from "./obsidian/convert";
 import { usePages } from "./pagesContext";
 
@@ -72,6 +73,7 @@ export const schema = BlockNoteSchema.create({
   blockSpecs: {
     ...defaultBlockSpecs,
     pageLink: createPageLinkBlock(),
+    drawing: createDrawingBlock(),
   },
 });
 

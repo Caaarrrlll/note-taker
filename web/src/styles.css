@@ -1087,3 +1087,65 @@ button:disabled {
 .field input[aria-invalid="true"] {
   border-color: var(--danger);
 }
+
+/* ---------------------------------------------------------------- drawing */
+
+.drawing {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.drawing-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.drawing-tool.active {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.drawing-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--border);
+}
+
+.drawing-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+
+.drawing-dot {
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* Fingers scroll the page; the pen and mouse draw. "Draw with finger" turns
+   scrolling off on the canvas. */
+.drawing-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  color: var(--text);
+  cursor: crosshair;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.drawing-canvas.finger {
+  touch-action: none;
+}
+
+.drawing-canvas.erasing {
+  cursor: cell;
+}
