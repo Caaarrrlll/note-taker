@@ -337,6 +337,23 @@ Goal: images and files in pages: upload, paste or drop them in the editor, and b
 
 Not in this phase: image editing and thumbnails. No S3 or other external storage: files stay in the space's database. Only if databases get too big in practice, research an alternative first (for example a files folder next to the database, or a self-hosted S3-compatible store such as [Garage](https://garagehq.deuxfleurs.fr/)).
 
+## Phase 10: iPad and Apple Pencil (web app)
+
+Goal: the web app works well on an iPad saved to the Home Screen, and the Apple Pencil can write and draw in pages.
+
+- [ ] Check Scribble (iPadOS handwriting to text) in the editor and page title; it should work in any text field already. Fix anything that blocks it.
+- [ ] Home Screen app: a web app manifest (name, icons, `display: standalone`, theme colours), `apple-touch-icon` and the iOS meta tags, so it opens full screen with its own icon. Respect safe areas (`env(safe-area-inset-*)`).
+- [ ] Touch-friendly layout: the sidebar collapses on narrow screens, tap targets big enough, page drag and drop works with touch (or a "Move to…" menu item as a fallback).
+- [ ] Drawing block (`/drawing`): a canvas in the page for handwriting and sketches.
+  - Pointer Events: the Pencil (`pointerType: "pen"`) draws with pressure; touches are ignored while drawing (palm rejection) and scroll the page instead.
+  - Strokes smoothed with `perfect-freehand` (small, MIT); no whiteboard framework.
+  - Stored as vector strokes in the block's own JSON (points, pressure, colour, width): sharp at any size, editable, small, synced like any block, no schema change.
+  - Tools: pen, eraser, a few colours and widths, undo/redo; the canvas grows taller as you write.
+  - Works the same in the desktop app (Windows pen, touch screen) and with a mouse.
+- [ ] Tests: stroke data round trip (unit), the block saves and reloads (E2E), checked by hand on a real iPad.
+
+Not in this phase: handwriting recognition (ink to searchable text), shapes and diagrams, PDF annotation.
+
 ## Later / stretch
 
 - [ ] Links between pages and backlinks
