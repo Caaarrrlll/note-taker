@@ -14,6 +14,7 @@ A block-based notes app in the style of Notion, for the desktop and the browser.
 - **Obsidian import:** pick a vault folder. Notes and folders become pages, `[[links]]` between notes keep working, and the images and files your notes use come along.
 - **Spaces:** separate sets of notes, such as Work, Personal and School. Each has its own storage, and `Ctrl+1`–`Ctrl+9` switch between them.
 - **Autosave:** every change saves on its own, and pending saves finish before the window closes.
+- **Tablet and phone:** save the web app to the Home Screen on an iPad or iPhone and it opens full screen with its own icon. `Ctrl+\` hides the sidebar; on narrow screens it slides over the page.
 - **Light and dark theme:** follows your system, or pick one in the space menu.
 - **Updates itself:** the desktop app checks for new versions and installs them when you agree.
 
