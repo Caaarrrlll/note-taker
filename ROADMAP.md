@@ -335,7 +335,7 @@ Goal: images and files in pages: upload, paste or drop them in the editor, and b
 - [ ] Obsidian import: upload the vault's attachments and turn `![[image.png]]`, `![](path)` and `![[file.pdf]]` into image/file blocks. Embeds are matched like Obsidian does: by path, else by file name anywhere in the vault (a note's image can sit in another folder). `![[Other note]]` (embedding a note) becomes a page link block. The report then lists only what is still missing
 - [ ] Docs: database.md (table, size), self-hosting.md (storage growth, backups)
 
-Not in this phase: image editing, thumbnails, storing files outside the database (S3, folders). Revisit only if databases get too big in practice.
+Not in this phase: image editing and thumbnails. No S3 or other external storage: files stay in the space's database. Only if databases get too big in practice, research an alternative first (for example a files folder next to the database).
 
 ## Later / stretch
 
