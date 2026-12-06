@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { errorMessage, IS_WEB, spaceApi, syncApi, type Doc, type Space, type SyncStatus, type Workspace } from "../api";
 import { NARROW_QUERY, storage, useMediaQuery } from "../hooks";
-import { hasUnsavedEdits } from "../pendingSaves";
+import { flushPendingSaves, hasUnsavedEdits } from "../pendingSaves";
 import { PagesContext, type PagesContextValue } from "../pagesContext";
+import { shortcutFor } from "../shortcuts";
 import { ExportDialog } from "./ExportDialog";
 import { ImportDialog } from "./ImportDialog";
 import { SearchDialog } from "./SearchDialog";
+import { ShortcutsDialog } from "./ShortcutsDialog";
 import { Sidebar, SidebarIcon, type SpaceMenu } from "./Sidebar";
 import { PageView } from "./PageView";
 import { Trash } from "./Trash";
@@ -35,6 +37,7 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
   const [importOpen, setImportOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   // Wide screens: the sidebar sits beside the page and can be hidden (saved
   // per device). Narrow screens: it slides over the page when opened and
@@ -55,30 +58,20 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
   }, [narrow]);
   useEffect(() => setNarrowOpen(false), [selectedId]);
 
-  // Ctrl+\ (Cmd+\) shows or hides the sidebar.
+  // Back and forward: pages opened before and after the current one.
+  const history = useRef<{ back: string[]; forward: string[] }>({ back: [], forward: [] });
+  const historyMove = useRef(false);
+  const previousId = useRef<string | null>(null);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === "\\") {
-        e.preventDefault();
-        toggleSidebar();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [toggleSidebar]);
-
-  // Ctrl+K (Cmd+K on Apple keyboards) opens search, also from inside the editor.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        e.stopPropagation();
-        setSearchOpen(true);
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
+    const previous = previousId.current;
+    previousId.current = selectedId;
+    if (historyMove.current) {
+      historyMove.current = false;
+    } else if (previous && selectedId && previous !== selectedId) {
+      history.current.back.push(previous);
+      history.current.forward = [];
+    }
+  }, [selectedId]);
 
   const reportError = useCallback((e: unknown) => setError(errorMessage(e)), []);
 
@@ -237,14 +230,81 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
     [api, docs, createDocument, archivePage, restorePage],
   );
 
+  // Step back or forward, skipping pages that were deleted since.
+  const goHistory = useCallback(
+    (from: "back" | "forward") => {
+      const h = history.current;
+      const ids = new Set(docs.map((d) => d.id));
+      while (h[from].length) {
+        const id = h[from].pop()!;
+        if (id === selectedId || !ids.has(id)) continue;
+        if (selectedId) h[from === "back" ? "forward" : "back"].push(selectedId);
+        historyMove.current = true;
+        setSelectedId(id);
+        return;
+      }
+    },
+    [docs, selectedId],
+  );
+
+  // App shortcuts (shortcuts.ts); they work from inside the editor too.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const action = shortcutFor(e);
+      if (!action) return;
+      // With a dialog open, only search, save and the shortcut list.
+      const dialogOpen = document.querySelector('[role="dialog"]') !== null;
+      if (dialogOpen && action !== "search" && action !== "save" && action !== "help") return;
+      e.preventDefault();
+      e.stopPropagation();
+      switch (action) {
+        case "search":
+          setSearchOpen(true);
+          break;
+        case "toggleSidebar":
+          toggleSidebar();
+          break;
+        case "newPage":
+          void createPage(null);
+          break;
+        case "back":
+        case "forward":
+          goHistory(action);
+          break;
+        case "parent":
+          if (selected?.parentId) setSelectedId(selected.parentId);
+          break;
+        case "rename": {
+          const title = document.querySelector<HTMLTextAreaElement>(".page-title");
+          title?.focus();
+          title?.select();
+          break;
+        }
+        case "save":
+          void flushPendingSaves();
+          break;
+        case "help":
+          setShortcutsOpen((open) => !open);
+          break;
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [createPage, goHistory, selected, toggleSidebar]);
+
   return (
     <PagesContext.Provider value={pagesContext}>
       <div className={`app${sidebarShown ? "" : " sidebar-hidden"}${narrow ? " narrow" : ""}`}>
         <Sidebar
           spaceMenu={
             workspace
-              ? { ...spaceMenu, onImport: () => setImportOpen(true), onExport: () => setExportOpen(true) }
-              : spaceMenu
+              ? {
+                  ...spaceMenu,
+                  onImport: () => setImportOpen(true),
+                  onExport: () => setExportOpen(true),
+                  onShortcuts: () => setShortcutsOpen(true),
+                }
+              : { ...spaceMenu, onShortcuts: () => setShortcutsOpen(true) }
           }
           docs={docs}
           selectedId={selectedId}
@@ -331,6 +391,7 @@ export function SpaceView({ space, spaceMenu }: SpaceViewProps) {
             onClose={() => setSearchOpen(false)}
           />
         )}
+        {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
         {trashOpen && workspace && (
           <Trash
             workspaceId={workspace.id}

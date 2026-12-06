@@ -56,6 +56,18 @@ export function roundPoint(x: number, y: number, pressure: number): number[] {
   return [Math.round(x * 10) / 10, Math.round(y * 10) / 10, Math.round(pressure * 100) / 100];
 }
 
+/** A finished stroke. Pens without pressure (many third-party styluses)
+ *  report the same value for every point; those get simulated pressure like
+ *  a mouse, so their lines still vary in width. */
+export function finishStroke(stroke: Stroke): Stroke {
+  if (stroke.simulated || stroke.points.length < 6) return stroke;
+  const first = stroke.points[2];
+  for (let i = 5; i < stroke.points.length; i += 3) {
+    if (stroke.points[i] !== first) return stroke;
+  }
+  return { ...stroke, simulated: true };
+}
+
 /** SVG path data for a stroke's smoothed outline (filled, not stroked). */
 export function strokePath(stroke: Stroke): string {
   const input: number[][] = [];

@@ -22,6 +22,8 @@ export interface SpaceMenu {
   onImport?: () => void;
   /** Export this space as Markdown files. */
   onExport?: () => void;
+  /** The keyboard shortcut list. */
+  onShortcuts?: () => void;
   /** Desktop only: look for a new version now. */
   onCheckForUpdates?: () => void;
   /** Web only: the signed-in account and sign-out. */
@@ -359,6 +361,11 @@ function SpaceSwitcher({ menu }: { menu: SpaceMenu }) {
           {menu.onExport && (
             <button role="menuitem" className="space-menu-item" onClick={() => choose(menu.onExport!)}>
               <ExportIcon /> Export as Markdown…
+            </button>
+          )}
+          {menu.onShortcuts && (
+            <button role="menuitem" className="space-menu-item" onClick={() => choose(menu.onShortcuts!)}>
+              Keyboard shortcuts
             </button>
           )}
           {menu.onCheckForUpdates && (

@@ -1,7 +1,7 @@
 {
   "name": "note-taker",
   "private": true,
-  "version": "0.13.0",
+  "version": "0.14.0",
   "type": "module",
   "scripts": {
     "dev": "vite web",
@@ -14,10 +14,10 @@
     "build:web": "tsc --noEmit -p web && vite build web --mode web"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.12.4",
-    "@types/react": "19.3.0",
+    "@tauri-apps/cli": "2.13.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.3.0",
+    "@vitejs/plugin-react": "6.3.1",
     "typescript": "7.0.2",
     "vite": "8.3.8",
     "vitest": "^5.1.2"
@@ -26,10 +26,10 @@
     "@blocknote/core": "0.57.0",
     "@blocknote/mantine": "0.57.0",
     "@blocknote/react": "0.57.0",
-    "@mantine/core": "9.7.5",
-    "@mantine/hooks": "9.7.5",
-    "@tauri-apps/api": "2.12.4",
-    "@tauri-apps/plugin-dialog": "2.7.3",
+    "@mantine/core": "9.9.0",
+    "@mantine/hooks": "9.9.0",
+    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/plugin-dialog": "2.9.0",
     "@tauri-apps/plugin-process": "2.4.0",
     "@tauri-apps/plugin-updater": "2.14.1",
     "fflate": "^0.8.3",

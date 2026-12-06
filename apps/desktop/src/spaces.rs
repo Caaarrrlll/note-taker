@@ -1101,7 +1101,7 @@ mod tests {
         use note_core::services::block_service::BlockInput;
         use serde_json::json;
 
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::install_tls_provider();
         tauri::async_runtime::block_on(async {
             let base = start_note_server().await;
             remote::check_server(&base).await.expect("reachable Note Taker server");
@@ -1165,7 +1165,7 @@ mod tests {
         use note_core::services::block_service::{self, BlockInput};
         use serde_json::json;
 
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::install_tls_provider();
         tauri::async_runtime::block_on(async {
             // Local source: A > B > C, C links to B (inside a list item), D (trashed) > E.
             let local = db::connect(&DbConfig { url: "sqlite::memory:".into(), max_connections: None }).await.unwrap();
@@ -1272,7 +1272,7 @@ mod tests {
             blocks.iter().map(|b| b.content["content"][0]["text"].as_str().unwrap_or("").to_string()).collect()
         };
 
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::install_tls_provider();
         tauri::async_runtime::block_on(async {
             // Server with an account, a workspace and two pages.
             let base = start_note_server().await;

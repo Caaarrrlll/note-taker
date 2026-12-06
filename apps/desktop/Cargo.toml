@@ -13,7 +13,7 @@ keyring = "4.2"
 note-core = { path = "../../crates/note-core" }
 percent-encoding = "2"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
-rfd = { version = "0.16", default-features = false, features = ["common-controls-v6"] }
+rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 sea-orm.workspace = true
 serde.workspace = true
