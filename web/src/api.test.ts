@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Tests run in the desktop mode, so every call goes through Tauri's `invoke`.
-const invoke = vi.fn();
+import { errorMessage, saveFile, spaceApi } from "./api";
+
+// Tests run in the desktop mode, so every call goes through Tauri's `invoke`
+// (`vi.mock` is hoisted above the imports).
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (...args: unknown[]) => invoke(...args),
+  invoke,
   convertFileSrc: (path: string, protocol: string) => `${protocol}://localhost/${encodeURIComponent(path)}`,
 }));
-
-const { errorMessage, saveFile, spaceApi } = await import("./api");
 
 beforeEach(() => {
   invoke.mockReset();

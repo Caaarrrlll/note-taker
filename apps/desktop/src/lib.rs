@@ -49,10 +49,17 @@ fn is_portable() -> bool {
         .unwrap_or(false)
 }
 
+/// TLS for remote spaces (reqwest is built without a default crypto provider).
+/// rustls 0.23.48 deprecates *ring* for lacking post-quantum key exchange; it
+/// stays because sqlx already uses it and aws-lc-rs needs CMake and NASM to build.
+#[allow(deprecated)]
+pub(crate) fn install_tls_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 pub fn run() {
     show_fatal_errors();
-    // TLS for remote spaces (reqwest is built without a default crypto provider).
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    install_tls_provider();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
