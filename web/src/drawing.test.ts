@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { bottomOf, eraseAt, parseStrokes, roundPoint, strokePath, type Stroke } from "./drawing";
+import { bottomOf, eraseAt, finishStroke, parseStrokes, roundPoint, strokePath, type Stroke } from "./drawing";
 
 const line = (y: number, color: Stroke["color"] = "default"): Stroke => ({
   color,
@@ -48,5 +48,14 @@ describe("drawing strokes", () => {
   it("finds the lowest point", () => {
     expect(bottomOf([])).toBe(0);
     expect(bottomOf([line(20), line(100)])).toBe(106);
+  });
+
+  it("simulates pressure for pens that report none", () => {
+    const flat: Stroke = { color: "default", size: 6, points: [0, 0, 0.5, 5, 5, 0.5, 9, 9, 0.5] };
+    expect(finishStroke(flat).simulated).toBe(true);
+    // A real pen's pressure changes along the stroke.
+    expect(finishStroke(line(10)).simulated).toBeUndefined();
+    // A single dot stays as it is.
+    expect(finishStroke({ ...flat, points: [1, 1, 0.5] }).simulated).toBeUndefined();
   });
 });

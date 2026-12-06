@@ -22,6 +22,7 @@ web/                     Frontend: React + TypeScript + BlockNote (Vite root; bu
   src/components/DrawingBlock.tsx  Drawing block UI: SVG canvas, Pointer Events (pen pressure, fingers scroll), toolbar
   src/pagesContext.ts    Page list, navigation, trash/restore for components inside the editor
   src/pendingSaves.ts    Flush-on-close registry for debounced saves
+  src/shortcuts.ts       App keyboard shortcuts: key mapping (pure, unit tested) and the list for the Ctrl+/ dialog
   src/markdown/export.ts Markdown export: a space as a zip (one .md per page, attachments/); pure parts unit tested
   src/obsidian/          Obsidian vault import: convert.ts (pure, unit tested with Vitest), importVault.ts (creates pages via the API)
 Cargo.toml               Cargo workspace (D12): members crates/note-core, crates/note-server, crates/note-transfer, apps/desktop; shared dependency versions

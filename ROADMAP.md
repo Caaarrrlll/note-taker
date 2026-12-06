@@ -117,15 +117,15 @@ Move all data from one backend to another, for example from a local SQLite file 
 - [x] Pending saves (content and title) finish before the window closes (`onCloseRequested` + `pendingSaves.ts`, 3 s timeout)
 - [x] Move pages in the sidebar (drag and drop, uses `move_document`) _(drop onto a page to nest it; a strip at the bottom moves it back to the top level; checked with a real mouse in the desktop app in v0.7.1)_
 - [x] Manual page order (v0.6.2): drop on the top or bottom edge of a page to put the dragged page before or after it. Stored as `documents.sort_order` (migration 7; existing pages keep creation order); `move_document` takes an optional `position`, and new pages go last
-- [ ] Settings screen: per-space storage (see Phase 6)
-- [ ] Frontend tests (Vitest + mocked `invoke`) _(started in v0.7.0: `npm test` runs Vitest on the Obsidian converter (`web/src/obsidian/convert.test.ts`), in CI too; components and `invoke` not covered yet)_
+- [x] Settings screen: per-space storage _(Space settings… in the space menu: name, colour, and where the space is stored; see Phase 6)_
+- [x] Frontend tests (Vitest + mocked `invoke`) _(`npm test`, in CI too: the Obsidian converter, Markdown export, drawing strokes, keyboard shortcuts, pending saves, and `api.ts` against a mocked Tauri `invoke` (space ID on every command, upload headers, file URLs) in v0.14.0. Components are covered by the E2E checks in a real browser instead)_
 
 ## Phase 5: Quality of life
 
 - [x] Full-text search (v0.9.0): `Ctrl+K` (or Search in the sidebar) finds pages by title and text, with the page's place in the tree and a snippet with the words highlighted. Kept simple instead of one engine per backend: each page's title and plain text are stored lowercased in `search_index` (migration 9), and a search is a case-insensitive substring match (`LIKE '%word%'`, every word required) that runs the same on SQLite, PostgreSQL and MariaDB/MySQL. Partial words match; no stemming. Title matches rank first, then the most recently changed. Rows are written on save and rename, and a search indexes pages that have none yet (older databases, copies). Fine at notes scale (the 180-page test vault answers in a few ms); revisit with FTS5/`tsvector`/`FULLTEXT` only if it gets slow
 - [x] Drag and drop for blocks and pages _(blocks: BlockNote's drag handle; pages: sidebar. The desktop window has Tauri's file-drop handler off (`dragDropEnabled: false`), which on Windows otherwise blocks drag and drop inside the page)_
 - [x] Trash panel: restore, or delete forever (two-step). The sidebar trash icon moves a page to the trash in one click.
-- [ ] Keyboard shortcuts
+- [x] Keyboard shortcuts (v0.14.0): on top of `Ctrl+K` (search), `Ctrl+\` (sidebar), `Ctrl+1`–`9` (spaces) and the editor's own keys: `Ctrl+Alt+N` new page, `Alt+Left`/`Alt+Right` or `Ctrl+[`/`Ctrl+]` back and forward through opened pages, `Alt+Up` parent page, `F2` rename, `Ctrl+S` save now, and `Ctrl+/` (or space menu → Keyboard shortcuts) for the list. Cmd on Apple keyboards, where Option+arrows stay with the text cursor (`Cmd+Option+Up` for the parent page). Matched on the typed character, so AltGr characters never trigger one (`web/src/shortcuts.ts`)
 - [x] Light and dark theme _(follows the OS by default; space menu → Theme: System / Light / Dark, saved per device)_
 - [x] Markdown import and export (v0.12.0): space menu → Export as Markdown… saves the space's pages (not the trash) as a zip: one `.md` file per page, subpages in a folder named after their page, links between pages as relative links, and images, files and drawings (as SVG) in `attachments/`. Runs in the frontend (`web/src/markdown/export.ts`), so it works for every kind of space; the browser downloads the zip and the desktop app asks where to save it. Import is the Obsidian import, which works for any folder of Markdown files and now also reads Markdown links to notes, so an export imports back with its tree, links and files
 - [x] Obsidian import (v0.7.0): pick a vault folder and import it into a space (space menu → Import from Obsidian…). Runs in the frontend through the normal commands, so it works for every kind of space and in the web app. Notes are parsed with BlockNote's Markdown parser after converting Obsidian syntax (`web/src/obsidian/`)
@@ -134,7 +134,7 @@ Move all data from one backend to another, for example from a local SQLite file 
   - YAML frontmatter is dropped from the content (tags/properties kept as a line of text until pages have properties)
   - Callouts (`> [!note]`) become quotes. Embedded images and files come along as image/file blocks since v0.8.0 (Phase 9); embeds of files that aren't in the vault, and files no note uses, are listed in the report
   - Imports into an empty space, or into a new top-level page, so nothing existing is overwritten; a report shows pages created and anything skipped
-- [ ] _TBD, future:_ Notion import (from Notion's Markdown & CSV export: pages and sub-pages, links between them; databases as plain tables at first)
+- [ ] _Parked until someone asks for it:_ Notion import (from Notion's Markdown & CSV export: pages and sub-pages, links between them; databases as plain tables at first)
 
 ## Phase 6: Spaces (Work / Personal / School)
 
@@ -355,6 +355,7 @@ Goal: the web app works well on an iPad saved to the Home Screen, and the Apple 
   - Stored as vector strokes in the block's own JSON (points, pressure, colour, width): sharp at any size, editable, small, synced like any block, no schema change.
   - Tools: pen, eraser, a few colours and widths, undo/redo; the canvas grows taller as you write.
   - Works the same in the desktop app (Windows pen, touch screen) and with a mouse.
+  - Third-party styluses: a pen that reports no pressure (the same value on every point) gets simulated pressure like a mouse (v0.14.0). A stylus that reports itself as a finger only draws with "Draw with finger" on.
 - [x] Tests: stroke data round trip (unit), the block saves and reloads (E2E).
 - [ ] Check the Pencil by hand on a real iPad (pressure, palm rejection, no page scrolling while writing).
 
@@ -363,4 +364,4 @@ Not in this phase: handwriting recognition (ink to searchable text), shapes and 
 ## Later / stretch
 
 - [ ] Links between pages and backlinks
-- [ ] Sync across devices
+- [x] Sync across devices _(remote spaces on a note-server, with offline sync on the desktop: Phase 7 and v0.13.0)_

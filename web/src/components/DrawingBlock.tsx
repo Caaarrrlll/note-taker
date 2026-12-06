@@ -8,6 +8,7 @@ import {
   DEFAULT_HEIGHT,
   DRAWING_WIDTH,
   eraseAt,
+  finishStroke,
   GROW_BY,
   GROW_MARGIN,
   parseStrokes,
@@ -167,7 +168,7 @@ function Drawing({ strokesJson, height, onChange }: DrawingProps) {
     if (g?.pointerId !== e.pointerId) return;
     gesture.current = null;
     if (g.stroke) {
-      const next = [...strokes, g.stroke];
+      const next = [...strokes, finishStroke(g.stroke)];
       const grow = bottomOf(next) > height - GROW_MARGIN;
       save(next, grow ? height + GROW_BY : height);
     } else if (g.remaining.length !== strokes.length) {
@@ -242,7 +243,7 @@ function Drawing({ strokesJson, height, onChange }: DrawingProps) {
         {shown.map((s, i) => (
           <path key={i} d={strokePath(s)} fill={COLOR_VALUES[s.color]} />
         ))}
-        {g?.stroke && <path d={strokePath(g.stroke)} fill={COLOR_VALUES[g.stroke.color]} />}
+        {g?.stroke && <path d={strokePath(finishStroke(g.stroke))} fill={COLOR_VALUES[g.stroke.color]} />}
       </svg>
     </div>
   );
