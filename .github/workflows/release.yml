@@ -149,6 +149,28 @@ jobs:
     permissions:
       contents: write
     steps:
+      # SHA256SUMS.txt for every file in the release (check with: sha256sum -c)
+      - name: Add checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir assets
+          cd assets
+
+          gh release download "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY"
+
+          # A re-run already has the file in the release; never hash it
+          rm --force SHA256SUMS.txt
+
+          sha256sum -- * > ../SHA256SUMS.txt
+          cat ../SHA256SUMS.txt
+
+          gh release upload "$GITHUB_REF_NAME" \
+              ../SHA256SUMS.txt \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber
+
       - name: Publish the draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
