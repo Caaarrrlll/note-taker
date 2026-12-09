@@ -48,7 +48,7 @@ The same code and migrations run on SQLite, PostgreSQL and MySQL/MariaDB. The ap
 - [x] If `DATABASE_URL` is unset, default to SQLite at `<app_data_dir>/notes.db`, with no config needed
 - [x] Optional `DATABASE_MAX_CONNECTIONS`
 - [x] Pass the DB connection through Tauri managed state instead of a global (makes services testable)
-- [ ] Connection settings screen in the app. Superseded by per-space storage settings (Phase 6).
+- [x] Connection settings screen in the app _(superseded by per-space storage settings: Space settings, Phase 6)_
 
 **Schema portability**
 - [x] Removed the Postgres-only `'{}'::jsonb` default. JSON is always set in code.
@@ -263,7 +263,8 @@ Run the same app in a browser, served from one container on a home server (e.g. 
 - [x] Rate-limit login attempts. Constant-time handling of unknown emails. _(10 failures per email / 15 min; unknown emails get a dummy hash check)_
 - [x] CSRF protection for state-changing requests (SameSite cookies + an origin check) _(required `X-Requested-With: note-taker` header + SameSite=Lax; no CORS)_
 - [x] Change password (web app: space menu → Change password…). Signs out every other browser session and every device token; this browser gets a fresh session.
-- [ ] An admin can reset passwords and disable users
+- [ ] An admin can disable users
+- [ ] _To reconsider:_ password reset. Anyone who can reset a password can take over the account and its notes, so there is no reset over the web and no admin account that can do it. If one is ever added, it should only be a command run on the server itself (`docker exec … note-server reset-password <email>`), which already needs access to the host and the database
 - [ ] Later: optional OIDC / reverse-proxy auth (Authelia, Authentik), common on Unraid setups
 
 **Container**
@@ -302,7 +303,7 @@ Every release should offer an installer *and* a standalone (portable) build for 
 - [ ] Portable mode: when a `data/` folder (or `portable` marker file) sits next to the executable, keep `notes.db` and settings there instead of the app data dir, so a USB stick or synced folder carries the notes along. Document this in the README.
 - [ ] Linux standalone tarball (`.tar.gz` with the binary) for distros where AppImage is awkward. Optional; only if asked for.
 - [ ] Clear asset names in the release (`NoteTaker-<version>-windows-x64-setup.exe`, `...-windows-x64-portable.zip`, `...-linux-x64.AppImage`, ...) and a short "which file do I want?" note in the release body
-- [ ] SHA-256 checksums file attached to each release
+- [x] SHA-256 checksums file attached to each release _(`SHA256SUMS.txt`, made by the `publish` job from the release's own files before it is published)_
 - [x] Publish step: the `publish` job makes the draft public once every build has passed (since v0.5.0). To review by hand instead, remove that job (`docs/releasing.md`).
 - [ ] Smoke test before publishing (installer installs, app starts)
 - [ ] macOS: `.dmg` installer and a standalone `.app` in a `.zip` (both need signing and notarization, see below)
