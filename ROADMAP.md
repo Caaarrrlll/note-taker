@@ -346,10 +346,10 @@ Not in this phase: image editing and thumbnails. No S3 or other external storage
 
 Goal: the web app works well on an iPad saved to the Home Screen, and the Apple Pencil can write and draw in pages.
 
-- [ ] Check Scribble (iPadOS handwriting to text) in the editor and page title; it should work in any text field already. Fix anything that blocks it.
+- [x] Check Scribble (iPadOS handwriting to text) in the editor and page title; it should work in any text field already. Fix anything that blocks it. _(checked on a real iPad in v0.14.0; nothing needed fixing)_
 - [x] Home Screen app: a web app manifest (name, icons, `display: standalone`, theme colours), `apple-touch-icon` and the iOS meta tags, so it opens full screen with its own icon. Respect safe areas (`env(safe-area-inset-*)`).
 - [x] Touch-friendly layout: a sidebar toggle (`Ctrl+\`, remembered per device); on narrow screens the sidebar slides over the page and closes when a page is picked; bigger tap targets on touch screens, with the selected page's actions always visible.
-- [ ] Check page drag and drop with touch on a real iPad; add a "Move to…" menu item if it doesn't work.
+- [x] Check page drag and drop with touch on a real iPad; add a "Move to…" menu item if it doesn't work. _(works with touch, so no "Move to…" item needed)_
 - [x] Drawing block (`/drawing`): a canvas in the page for handwriting and sketches.
   - Pointer Events: the Pencil (`pointerType: "pen"`) draws with pressure; touches are ignored while drawing (palm rejection) and scroll the page instead.
   - Strokes smoothed with `perfect-freehand` (small, MIT); no whiteboard framework.
@@ -358,7 +358,7 @@ Goal: the web app works well on an iPad saved to the Home Screen, and the Apple 
   - Works the same in the desktop app (Windows pen, touch screen) and with a mouse.
   - Third-party styluses: a pen that reports no pressure (the same value on every point) gets simulated pressure like a mouse (v0.14.0). A stylus that reports itself as a finger only draws with "Draw with finger" on.
 - [x] Tests: stroke data round trip (unit), the block saves and reloads (E2E).
-- [ ] Check the Pencil by hand on a real iPad (pressure, palm rejection, no page scrolling while writing).
+- [x] Check the Pencil by hand on a real iPad (pressure, palm rejection, no page scrolling while writing). _(checked with a third-party stylus, not an Apple Pencil)_
 
 Not in this phase: handwriting recognition (ink to searchable text), shapes and diagrams, PDF annotation.
 
